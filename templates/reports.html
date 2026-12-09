@@ -1,0 +1,99 @@
+{% extends 'base.html' %}
+{% block title %}Reports & insights{% endblock %}
+{% block page_heading %}Reports & insights{% endblock %}
+{% block content %}
+<div class="welcome-row">
+  <div>
+    <h1>Your electricity, explained.</h1>
+    <p>Review consumption records and appliance-based estimates in one place.</p>
+  </div>
+  <a class="btn btn-secondary" href="{{ url_for('export_appliances') }}">↓ Export appliance CSV</a>
+</div>
+
+<div class="stats-grid three-stats">
+  <article class="stat-card stat-dark">
+    <div class="stat-top"><span>LATEST BILL ESTIMATE</span><span class="stat-icon">₱</span></div>
+    <div class="stat-value">₱{{ '{:,.2f}'.format(monthly_cost) }}</div>
+    <div class="stat-foot">Using current rate ₱{{ '%.2f'|format(rate) }}/kWh</div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-top"><span>APPLIANCE ESTIMATE</span><span class="stat-icon mint">ϟ</span></div>
+    <div class="stat-value">{{ '%.2f'|format(estimated_kwh) }} <small>kWh</small></div>
+    <div class="stat-foot">30-day estimated consumption</div>
+  </article>
+  <article class="stat-card">
+    <div class="stat-top"><span>METER INTERVALS</span><span class="stat-icon blue">◷</span></div>
+    <div class="stat-value">{{ periods|length }} <small>records</small></div>
+    <div class="stat-foot">Calculated from consecutive readings</div>
+  </article>
+</div>
+
+<section class="panel report-panel">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">MONTHLY TREND</div>
+      <h2>Recorded electricity consumption</h2>
+      <p>Monthly totals grouped by the date of the ending meter reading.</p>
+    </div>
+  </div>
+  {% if month_details %}
+  {% include '_monthly_chart.html' %}
+  {% else %}
+  <div class="empty-chart">
+    <div class="empty-icon">▥</div>
+    <strong>Not enough meter history</strong>
+    <p>Record at least two readings to generate a monthly consumption trend.</p>
+    <a class="btn btn-secondary" href="{{ url_for('readings_page') }}">Add readings</a>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel appliance-analytics">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">APPLIANCE BREAKDOWN</div>
+      <h2>Estimated monthly energy use</h2>
+      <p>Compare appliance estimates based on rated power, daily hours and quantity.</p>
+    </div>
+  </div>
+  {% if appliance_usage %}
+  <div class="appliance-usage-chart" role="list" aria-label="Estimated monthly use by appliance">
+    {% for item in appliance_usage %}
+    <div class="appliance-usage-row" role="listitem">
+      <div class="appliance-usage-label">
+        <span>{{ item.name }}</span>
+        <strong>{{ '%.2f'|format(item.monthly_kwh) }} <small>kWh</small></strong>
+      </div>
+      <div class="appliance-usage-track" role="progressbar"
+           aria-label="{{ item.name }} estimated monthly use"
+           aria-valuemin="0" aria-valuemax="{{ max_appliance_kwh if max_appliance_kwh else 1 }}"
+           aria-valuenow="{{ item.monthly_kwh }}">
+        <span style="width:{{ '%.2f'|format(item.share) }}%"></span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="chart-caption">Estimates use a 30-day month and are not meter-recorded consumption.</p>
+  <div class="table-wrap appliance-breakdown-table">
+    <table>
+      <thead><tr><th>APPLIANCE</th><th>CATEGORY</th><th>POWER</th><th>DAILY USE</th><th>MONTHLY kWh</th></tr></thead>
+      <tbody>
+        {% for a in appliance_usage %}
+        <tr>
+          <td><b>{{ a.name }}</b></td>
+          <td>{{ a.category }}</td>
+          <td>{{ '%.1f'|format(a.wattage) }} W</td>
+          <td>{{ '%.2f'|format(a.hours_per_day) }} hrs</td>
+          <td class="number">{{ '%.2f'|format(a.monthly_kwh) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted empty-line">Add appliances to see a breakdown.</p>
+  {% endif %}
+</section>
+
+<p class="disclaimer report-disclaimer">Estimates exclude taxes, fixed charges, adjustments, discounts and other line items that may appear on an actual utility bill. Actual billing depends on your meter readings and provider's bill computation.</p>
+{% endblock %}

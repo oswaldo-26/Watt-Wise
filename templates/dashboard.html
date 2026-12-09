@@ -1,0 +1,55 @@
+{% extends 'base.html' %}{% block title %}Overview{% endblock %}{% block page_heading %}Your energy at a glance{% endblock %}{% block content %}
+<div class="stats-grid"><article class="stat-card stat-dark"><div class="stat-top"><span>ESTIMATED BILL</span><span class="stat-icon">₱</span></div><div class="stat-value">₱{{ '{:,.2f}'.format(monthly_cost) }}</div><div class="stat-foot">Based on {{ '{:,.2f}'.format(monthly_kwh) }} kWh × ₱{{ '%.4f'|format(rate) }}/kWh · VAT-exclusive</div><div class="stat-glow"></div></article><article class="stat-card"><div class="stat-top"><span>MONTHLY USAGE</span><span class="stat-icon mint">ϟ</span></div><div class="stat-value">{{ '%.2f'|format(monthly_kwh) }} <small>kWh</small></div><div class="stat-foot">{{ '30-day equivalent from latest meter interval' if latest_period else 'Appliance-based estimate · 30 days' }}</div></article><article class="stat-card"><div class="stat-top"><span>REGISTERED APPLIANCES</span><span class="stat-icon blue">▤</span></div><div class="stat-value">{{ appliances|length }} <small>items</small></div><div class="stat-foot">{{ '%.0f'|format(total_watts) }} watts combined rated power</div></article><article class="stat-card"><div class="stat-top"><span>ACTIVE ELECTRICITY RATE</span><span class="stat-icon orange">₱</span></div><div class="stat-value">₱{{ '%.4f'|format(rate) }} <small>/ kWh</small></div><div class="stat-foot">Editable in electricity rates</div></article></div>
+<div class="dashboard-grid">
+  <section class="panel chart-panel">
+    <div class="panel-head">
+      <div>
+        <div class="eyebrow">USAGE MONITOR</div>
+        <h2>Monthly consumption</h2>
+        <p>Monthly totals grouped by the date of the ending meter reading.</p>
+      </div>
+      <a class="text-link" href="{{ url_for('reports_page') }}">View report ↗</a>
+    </div>
+    {% if month_details %}
+    {% include '_monthly_chart.html' %}
+    {% else %}
+    <div class="empty-chart">
+      <div class="empty-icon">⌁</div>
+      <strong>Your usage story starts here</strong>
+      <p>Add at least two meter readings to see your consumption trend.</p>
+      <a class="btn btn-secondary" href="{{ url_for('readings_page') }}">Add meter readings</a>
+    </div>
+    {% endif %}
+  </section>
+  <section class="panel tips-panel">
+    <div class="panel-head">
+      <div>
+        <div class="eyebrow">SMARTER ENERGY HABITS</div>
+        <h2>Saving opportunities</h2>
+      </div>
+      <span class="sparkle">✦</span>
+    </div>
+    {% if suggestions %}
+    <p class="panel-sub">Your highest estimated daily energy users:</p>
+    {% for s in suggestions %}
+    <div class="suggestion">
+      <div class="suggestion-icon">ϟ</div>
+      <div class="suggestion-copy">
+        <strong>{{ s.name }}</strong>
+        <p>{{ s.detail }}</p>
+        <small>Potential monthly savings: <b>₱{{ '%.2f'|format(s.saving) }}</b></small>
+      </div>
+    </div>
+    {% endfor %}
+    <div class="disclaimer">Savings are illustrative estimates, not guaranteed reductions.</div>
+    {% else %}
+    <div class="empty-small">
+      <strong>No appliances yet</strong>
+      <p>Add appliances to discover where you may save energy.</p>
+      <a class="text-link" href="{{ url_for('appliances_page') }}">Add your first appliance →</a>
+    </div>
+    {% endif %}
+  </section>
+</div>
+<div class="bottom-grid"><section class="panel"><div class="panel-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>Meter readings</h2></div><a class="text-link" href="{{ url_for('readings_page') }}">See all ↗</a></div>{% if readings %}<div class="table-wrap"><table><thead><tr><th>DATE</th><th>READING</th><th>NOTE</th></tr></thead><tbody>{% for r in readings %}<tr><td>{{ r.reading_date }}</td><td class="number">{{ '%.2f'|format(r.reading_kwh) }} kWh</td><td class="muted">{{ r.note or '—' }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted empty-line">No readings recorded yet.</p>{% endif %}</section><section class="panel quick-panel"><div class="eyebrow">QUICK ACTIONS</div><h2>Keep things up to date</h2><a href="{{ url_for('appliances_page') }}"><span class="quick-icon">＋</span><span><b>Manage appliances</b><small>Update wattage and daily use</small></span><i>→</i></a><a href="{{ url_for('rates_page') }}"><span class="quick-icon">₱</span><span><b>Update electricity rate</b><small>Keep bill estimates relevant</small></span><i>→</i></a></section></div>{% endblock %}
+{% block header_actions %}<a class="btn btn-primary" href="{{ url_for('readings_page') }}">＋ Log meter reading</a>{% endblock %}

@@ -1,0 +1,142 @@
+<div class="monthly-chart-layout">
+  <div class="monthly-chart-y-axis" aria-hidden="true">
+    {% for tick in chart_ticks|reverse %}<span>{{ tick.label }}</span>{% endfor %}
+  </div>
+  <div class="monthly-chart-scroll" tabindex="0" aria-label="Monthly electricity chart. Scroll horizontally to view additional months.">
+    <div class="monthly-chart" role="group" aria-label="Recorded electricity consumption by month">
+      <div class="monthly-chart-plot">
+        <div class="monthly-chart-grid" aria-hidden="true">
+          {% for tick in chart_ticks %}
+          <span style="bottom:{{ '%.2f'|format(tick.position) }}%"></span>
+          {% endfor %}
+        </div>
+        {% for month in month_details %}
+        <button class="monthly-bar" type="button" data-month="{{ month.key }}"
+                aria-label="Show {{ month.label }} details, {{ '%.2f'|format(month.kwh) }} kilowatt-hours"
+                aria-controls="monthDetailsDialog" aria-pressed="false"
+                style="--bar-height:{{ '%.2f'|format(month.bar_height) }}%">
+          <span class="month-tooltip" aria-hidden="true">
+            <strong>{{ month.label }}</strong>
+            <span>{{ '%.2f'|format(month.kwh) }} kWh</span>
+          </span>
+          <span class="month-bar-track" aria-hidden="true">
+            <span class="month-bar-value">{{ '%.1f'|format(month.kwh) }}</span>
+            <span class="month-bar-fill" style="height:{{ '%.2f'|format(month.bar_height) }}%"></span>
+          </span>
+        </button>
+        {% endfor %}
+      </div>
+      <div class="monthly-chart-labels" aria-hidden="true">
+        {% for month in month_details %}<span>{{ month.short_label }}</span>{% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+<p class="chart-caption">Hover or focus a bar for its month and usage. Select a bar to see meter readings and appliance estimates.</p>
+<dialog class="month-details-dialog" id="monthDetailsDialog" aria-labelledby="selectedMonthLabel">
+  <div class="month-details-head">
+    <div>
+      <div class="eyebrow">MONTH DETAILS</div>
+      <h3 id="selectedMonthLabel"></h3>
+    </div>
+    <button class="month-details-close" type="button" aria-label="Close month details">×</button>
+  </div>
+  <div class="month-summary-grid">
+    <div><span>Recorded consumption</span><strong id="selectedMonthKwh"></strong></div>
+    <div><span>Meter intervals</span><strong id="selectedMonthIntervals"></strong></div>
+  </div>
+  <div class="month-detail-grid">
+    <section>
+      <h4>Meter reading intervals</h4>
+      <div class="month-reading-list" id="monthReadingList"></div>
+    </section>
+    <section>
+      <h4>Top 3 appliance estimates</h4>
+      <p class="month-estimate-note">Based on current appliance settings, not historical appliance data.</p>
+      <ol class="month-appliance-list" id="monthApplianceList"></ol>
+    </section>
+  </div>
+</dialog>
+<script id="monthDetailsData" type="application/json">{{ month_details|tojson }}</script>
+<script>
+  const monthDetails = JSON.parse(document.getElementById('monthDetailsData').textContent);
+  const monthByKey = new Map(monthDetails.map(month => [month.key, month]));
+  const detailsDialog = document.getElementById('monthDetailsDialog');
+  const formatKwh = value => `${Number(value).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})} kWh`;
+  const formatDate = value => {
+    const [year, month, day] = value.split('-').map(Number);
+    return new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric'})
+      .format(new Date(year, month - 1, day));
+  };
+  function appendText(parent, tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    parent.append(element);
+    return element;
+  }
+  function showMonth(month) {
+    document.getElementById('selectedMonthLabel').textContent = month.label;
+    document.getElementById('selectedMonthKwh').textContent = formatKwh(month.kwh);
+    document.getElementById('selectedMonthIntervals').textContent =
+      `${month.intervals.length} ${month.intervals.length === 1 ? 'interval' : 'intervals'}`;
+
+    const readings = document.getElementById('monthReadingList');
+    readings.replaceChildren();
+    month.intervals.forEach(interval => {
+      const row = appendText(readings, 'article', 'month-reading-row', '');
+      appendText(row, 'strong', 'month-interval-dates', `${formatDate(interval.start)} → ${formatDate(interval.end)}`);
+      const values = appendText(row, 'div', 'month-meter-values', '');
+      appendText(values, 'span', '', `Start reading: ${formatKwh(interval.start_kwh)}`);
+      appendText(values, 'span', '', `End reading: ${formatKwh(interval.end_kwh)}`);
+      appendText(row, 'b', 'month-interval-usage', `${formatKwh(interval.kwh)} used`);
+    });
+
+    const appliances = document.getElementById('monthApplianceList');
+    appliances.replaceChildren();
+    if (month.top_appliances.length) {
+      month.top_appliances.forEach(appliance => {
+        const row = appendText(appliances, 'li', '', '');
+        appendText(row, 'span', '', appliance.name);
+        appendText(row, 'strong', '', formatKwh(appliance.monthly_kwh));
+      });
+    } else {
+      appendText(appliances, 'li', 'month-no-appliances', 'No current appliance estimates to show.');
+    }
+
+    document.querySelectorAll('.monthly-bar').forEach(bar => {
+      const selected = bar.dataset.month === month.key;
+      bar.classList.toggle('selected', selected);
+      bar.setAttribute('aria-pressed', String(selected));
+    });
+    if (!detailsDialog.open) detailsDialog.showModal();
+  }
+  document.querySelectorAll('.monthly-bar').forEach(bar => {
+    bar.addEventListener('click', () => showMonth(monthByKey.get(bar.dataset.month)));
+  });
+  function clearMonthSelection() {
+    document.querySelectorAll('.monthly-bar').forEach(bar => {
+      bar.classList.remove('selected');
+      bar.setAttribute('aria-pressed', 'false');
+    });
+  }
+  function closeMonthDetails() {
+    if (detailsDialog.open) detailsDialog.close();
+    clearMonthSelection();
+  }
+  document.querySelector('.month-details-close').addEventListener('click', closeMonthDetails);
+  detailsDialog.addEventListener('click', event => {
+    if (event.target === detailsDialog) closeMonthDetails();
+  });
+  detailsDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeMonthDetails();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && detailsDialog.open) {
+      event.preventDefault();
+      closeMonthDetails();
+    }
+  });
+  detailsDialog.addEventListener('close', clearMonthSelection);
+</script>

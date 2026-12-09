@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4f7d32">
+  <title>{% block title %}WattWise{% endblock %} · WattWise</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="appSidebar" aria-hidden="true" inert>
+      <a class="brand" href="{{ url_for('index') }}">
+        <span class="brand-mark">ϟ</span>
+        <span>Watt<span class="brand-light">Wise</span><small>ENERGY COMPANION</small></span>
+      </a>
+      <div class="nav-label">WORKSPACE</div>
+      <nav id="primaryNavigation" aria-label="Primary navigation">
+        <a class="nav-link {{ 'active' if request.endpoint=='index' else '' }}" href="{{ url_for('index') }}"><span>▦</span> Overview</a>
+        <a class="nav-link {{ 'active' if request.endpoint=='appliances_page' else '' }}" href="{{ url_for('appliances_page') }}"><span>▤</span> Appliances</a>
+        <a class="nav-link {{ 'active' if request.endpoint=='readings_page' else '' }}" href="{{ url_for('readings_page') }}"><span>◷</span> Meter readings</a>
+        <a class="nav-link {{ 'active' if request.endpoint=='rates_page' else '' }}" href="{{ url_for('rates_page') }}"><span>₱</span> Electricity rates</a>
+        <a class="nav-link {{ 'active' if request.endpoint=='reports_page' else '' }}" href="{{ url_for('reports_page') }}"><span>▥</span> Reports & insights</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="side-tip">
+          <div class="tip-icon">✦</div>
+          <strong>Small changes add up.</strong>
+          <p>Track your usage to make smarter energy decisions.</p>
+        </div>
+        <div class="profile">
+          <div class="avatar">WW</div>
+          <div><strong>Household</strong><small>Personal workspace</small></div>
+        </div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <button class="menu-toggle" id="menuToggle" aria-label="Open navigation" aria-controls="primaryNavigation" aria-expanded="false">☰</button>
+        <div class="topbar-heading">
+          <div class="eyebrow">HOUSEHOLD ENERGY MANAGEMENT</div>
+          <div class="top-title">{% block page_heading %}Overview{% endblock %}</div>
+        </div>
+        <div class="topbar-actions">{% block header_actions %}{% endblock %}</div>
+      </header>
+      <section class="content">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+          <div class="flash-stack" role="status" aria-live="polite">
+            {% for category,message in messages %}
+            <div class="flash {{ category }}">{{ message }}<button onclick="this.parentElement.remove()" aria-label="Dismiss">×</button></div>
+            {% endfor %}
+          </div>
+          {% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+        <footer>WattWise <span>·</span> Household electricity insights <span>·</span> ELEC 4 Case Study CS-03</footer>
+      </section>
+    </main>
+  </div>
+  <div class="scrim" id="scrim"></div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
