@@ -33,6 +33,13 @@
           <div class="eyebrow">HOUSEHOLD ENERGY MANAGEMENT</div>
           <div class="top-title">{% block page_heading %}Overview{% endblock %}</div>
         </div>
+        <nav class="topbar-nav" aria-label="Page navigation">
+          <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint=='index' else '' }}" {% if request.endpoint=='index' %}aria-current="page"{% endif %}>Overview</a>
+          <a href="{{ url_for('appliances_page') }}" class="{{ 'active' if request.endpoint=='appliances_page' else '' }}" {% if request.endpoint=='appliances_page' %}aria-current="page"{% endif %}>Appliances</a>
+          <a href="{{ url_for('readings_page') }}" class="{{ 'active' if request.endpoint=='readings_page' else '' }}" {% if request.endpoint=='readings_page' %}aria-current="page"{% endif %}>Meter readings</a>
+          <a href="{{ url_for('rates_page') }}" class="{{ 'active' if request.endpoint=='rates_page' else '' }}" {% if request.endpoint=='rates_page' %}aria-current="page"{% endif %}>Electricity rates</a>
+          <a href="{{ url_for('reports_page') }}" class="{{ 'active' if request.endpoint=='reports_page' else '' }}" {% if request.endpoint=='reports_page' %}aria-current="page"{% endif %}>Reports</a>
+        </nav>
         <div class="topbar-actions">{% block header_actions %}{% endblock %}</div>
       </header>
       <section class="content">

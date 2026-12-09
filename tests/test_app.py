@@ -19,6 +19,15 @@ def test_dashboard_loads(client):
     assert b'WattWise' in response.data
 
 
+def test_header_navigation_shows_page_links_and_active_page(client):
+    response = client.get('/rates')
+    assert response.status_code == 200
+    assert b'aria-label="Page navigation"' in response.data
+    for path in (b'href="/"', b'href="/appliances"', b'href="/readings"', b'href="/rates"', b'href="/reports"'):
+        assert path in response.data
+    assert b'aria-current="page">Electricity rates</a>' in response.data
+
+
 def test_add_appliance_and_estimate(client):
     response = client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'2','category':'Cooling'}, follow_redirects=True)
     assert response.status_code == 200
