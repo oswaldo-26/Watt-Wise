@@ -63,3 +63,7 @@ SQLite database file `wattwise.db` is created automatically in the project folde
 
 ## Technology
 Python, Flask, SQLite, HTML, CSS, JavaScript for navigation, chart interactions, table search/sorting, and live appliance estimates, pytest. No Node.js backend.
+
+## Access WattWise here:
+https://watt-wise-pow4.onrender.com/
+
