@@ -1,14 +1,22 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify
+from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session, g, abort
 from pathlib import Path
 from datetime import date, datetime
-import math
+import click, math, re, secrets
 import sqlite3, csv, io, os
 from contextlib import contextmanager
+from urllib.parse import unquote, urlsplit
+from werkzeug.exceptions import HTTPException
+from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get('WATTWISE_DB', BASE_DIR / 'wattwise.db'))
 app = Flask(__name__)
-app.secret_key = os.environ.get('SECRET_KEY', 'change-this-development-secret')
+app.secret_key = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=os.environ.get('WATTWISE_COOKIE_SECURE', '').lower() in {'1', 'true', 'yes'},
+)
 
 
 @contextmanager
@@ -26,44 +34,384 @@ def db_conn():
         conn.close()
 
 
+def migrate_owned_table(db, table, create_sql, columns):
+    existing = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if existing is None:
+        db.execute(create_sql)
+        return
+    table_columns = {
+        row['name'] for row in db.execute(f'PRAGMA table_info({table})').fetchall()
+    }
+    if 'user_id' in table_columns:
+        return
+
+    replacement = f'{table}_new'
+    db.execute(create_sql.replace(f'CREATE TABLE {table}', f'CREATE TABLE {replacement}', 1))
+    selected_columns = ', '.join(
+        'NULL' if column == 'user_id' else column for column in columns
+    )
+    column_list = ', '.join(columns)
+    db.execute(
+        f'INSERT INTO {replacement} ({column_list}) '
+        f'SELECT {selected_columns} FROM {table}'
+    )
+    db.execute(f'DROP TABLE {table}')
+    db.execute(f'ALTER TABLE {replacement} RENAME TO {table}')
+
+
+def ensure_default_rate(db, user_id):
+    count = db.execute('SELECT COUNT(*) FROM rates WHERE user_id=?', (user_id,)).fetchone()[0]
+    if count == 0:
+        db.execute(
+            'INSERT INTO rates(user_id,effective_date,rate_per_kwh) VALUES(?,?,?)',
+            (user_id, date.today().replace(day=1).isoformat(), 13.2655)
+        )
+
+
+def create_account(db, username, password_hash):
+    has_existing_accounts = db.execute('SELECT 1 FROM users LIMIT 1').fetchone() is not None
+    cursor = db.execute(
+        'INSERT INTO users(username,password_hash) VALUES(?,?)',
+        (username, password_hash)
+    )
+    user_id = cursor.lastrowid
+    if not has_existing_accounts:
+        for table in ('appliances', 'meter_readings', 'rates'):
+            db.execute(f'UPDATE {table} SET user_id=? WHERE user_id IS NULL', (user_id,))
+    ensure_default_rate(db, user_id)
+    return user_id
+
+
 def init_db():
     with db_conn() as db:
-        db.executescript('''
-        CREATE TABLE IF NOT EXISTS appliances (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-            wattage REAL NOT NULL CHECK(wattage > 0), hours_per_day REAL NOT NULL CHECK(hours_per_day >= 0 AND hours_per_day <= 24),
-            quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0), category TEXT NOT NULL DEFAULT 'Other',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS meter_readings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, reading_date TEXT NOT NULL UNIQUE,
-            reading_kwh REAL NOT NULL CHECK(reading_kwh >= 0), note TEXT DEFAULT ''
-        );
-        CREATE TABLE IF NOT EXISTS rates (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, effective_date TEXT NOT NULL UNIQUE,
-            rate_per_kwh REAL NOT NULL CHECK(rate_per_kwh >= 0)
-        );
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
         ''')
-        if db.execute('SELECT COUNT(*) FROM rates').fetchone()[0] == 0:
-            db.execute('INSERT INTO rates(effective_date, rate_per_kwh) VALUES (?, ?)', (date.today().replace(day=1).isoformat(), 13.2655))
+        migrate_owned_table(db, 'appliances', '''
+            CREATE TABLE appliances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                wattage REAL NOT NULL CHECK(wattage > 0),
+                hours_per_day REAL NOT NULL CHECK(hours_per_day >= 0 AND hours_per_day <= 24),
+                quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0),
+                category TEXT NOT NULL DEFAULT 'Other',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ''', ('id', 'user_id', 'name', 'wattage', 'hours_per_day', 'quantity', 'category', 'created_at'))
+        migrate_owned_table(db, 'meter_readings', '''
+            CREATE TABLE meter_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                reading_date TEXT NOT NULL,
+                reading_kwh REAL NOT NULL CHECK(reading_kwh >= 0),
+                note TEXT DEFAULT '',
+                UNIQUE(user_id, reading_date)
+            )
+        ''', ('id', 'user_id', 'reading_date', 'reading_kwh', 'note'))
+        migrate_owned_table(db, 'rates', '''
+            CREATE TABLE rates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                effective_date TEXT NOT NULL,
+                rate_per_kwh REAL NOT NULL CHECK(rate_per_kwh >= 0),
+                UNIQUE(user_id, effective_date)
+            )
+        ''', ('id', 'user_id', 'effective_date', 'rate_per_kwh'))
+
+        first_user = db.execute('SELECT id FROM users ORDER BY id LIMIT 1').fetchone()
+        if first_user:
+            for table in ('appliances', 'meter_readings', 'rates'):
+                db.execute(
+                    f'UPDATE {table} SET user_id=? WHERE user_id IS NULL',
+                    (first_user['id'],)
+                )
 
 
-def current_rate(db, on_date=None):
+def api_error(message, status):
+    return jsonify(error=message), status
+
+
+def api_record(row):
+    return {key: row[key] for key in row.keys() if key != 'user_id'}
+
+
+def api_object():
+    if not request.is_json:
+        return None, api_error('Content-Type must be application/json.', 400)
+    payload = request.get_json()
+    if not isinstance(payload, dict):
+        return None, api_error('The JSON body must be an object.', 400)
+    return payload, None
+
+
+def api_number(payload, field, label, minimum=None, maximum=None):
+    value = payload.get(field)
+    if type(value) not in (int, float):
+        return None, f'{label} must be a number.'
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None, f'{label} must be a finite number.'
+    if not math.isfinite(number):
+        return None, f'{label} must be a finite number.'
+    if minimum is not None and number < minimum:
+        return None, f'{label} must be at least {minimum}.'
+    if maximum is not None and number > maximum:
+        return None, f'{label} must be no more than {maximum}.'
+    return number, None
+
+
+def api_date(payload, field, label):
+    value = payload.get(field)
+    if not isinstance(value, str):
+        return None, f'{label} must be a valid date in YYYY-MM-DD format.'
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None, f'{label} must be a valid date in YYYY-MM-DD format.'
+    if parsed.isoformat() != value:
+        return None, f'{label} must be a valid date in YYYY-MM-DD format.'
+    return value, None
+
+
+def validate_appliance_payload(payload):
+    for field in ('name', 'wattage', 'hours_per_day', 'quantity'):
+        if field not in payload:
+            return None, f'{field} is required.'
+
+    name = payload['name']
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
+        return None, 'Name must contain 1 to 80 characters.'
+    wattage, error = api_number(payload, 'wattage', 'Wattage', minimum=0)
+    if error or wattage == 0:
+        return None, error or 'Wattage must be greater than 0.'
+    hours, error = api_number(payload, 'hours_per_day', 'Hours per day', minimum=0, maximum=24)
+    if error:
+        return None, error
+    quantity = payload['quantity']
+    if type(quantity) is not int or quantity < 1:
+        return None, 'Quantity must be a positive integer.'
+
+    category = payload.get('category', 'Other')
+    if not isinstance(category, str) or len(category.strip()) > 40:
+        return None, 'Category must contain no more than 40 characters.'
+    return {
+        'name': name.strip(),
+        'wattage': wattage,
+        'hours_per_day': hours,
+        'quantity': quantity,
+        'category': category.strip() or 'Other',
+    }, None
+
+
+def validate_reading_payload(payload):
+    reading_date, error = api_date(payload, 'reading_date', 'Reading date')
+    if error:
+        return None, error
+    if 'reading_kwh' not in payload:
+        return None, 'reading_kwh is required.'
+    reading_kwh, error = api_number(payload, 'reading_kwh', 'Reading kWh', minimum=0)
+    if error:
+        return None, error
+    note = payload.get('note', '')
+    if not isinstance(note, str) or len(note.strip()) > 120:
+        return None, 'Note must contain no more than 120 characters.'
+    return {'reading_date': reading_date, 'reading_kwh': reading_kwh, 'note': note.strip()}, None
+
+
+def validate_rate_payload(payload):
+    effective_date, error = api_date(payload, 'effective_date', 'Effective date')
+    if error:
+        return None, error
+    if 'rate_per_kwh' not in payload:
+        return None, 'rate_per_kwh is required.'
+    rate, error = api_number(payload, 'rate_per_kwh', 'Rate per kWh', minimum=0)
+    if error:
+        return None, error
+    return {'effective_date': effective_date, 'rate_per_kwh': rate}, None
+
+
+def reading_order_error(db, user_id, reading_date, reading_kwh, exclude_id=None):
+    previous = db.execute(
+        'SELECT reading_kwh FROM meter_readings WHERE user_id=? AND reading_date < ? '
+        'AND (? IS NULL OR id<>?) '
+        'ORDER BY reading_date DESC LIMIT 1',
+        (user_id, reading_date, exclude_id, exclude_id)
+    ).fetchone()
+    following = db.execute(
+        'SELECT reading_kwh FROM meter_readings WHERE user_id=? AND reading_date > ? '
+        'AND (? IS NULL OR id<>?) '
+        'ORDER BY reading_date ASC LIMIT 1',
+        (user_id, reading_date, exclude_id, exclude_id)
+    ).fetchone()
+    if previous and reading_kwh < float(previous['reading_kwh']):
+        return 'Reading must not be lower than the previous reading.'
+    if following and reading_kwh > float(following['reading_kwh']):
+        return 'Reading must not be higher than the next reading.'
+    return None
+
+
+@app.errorhandler(HTTPException)
+def handle_http_exception(error):
+    if request.path.startswith('/api'):
+        return api_error(error.description, error.code)
+    return error
+
+
+def csrf_token():
+    token = session.get('_csrf_token')
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session['_csrf_token'] = token
+    return token
+
+
+def valid_csrf_token():
+    expected = session.get('_csrf_token')
+    provided = request.form.get('csrf_token') or request.headers.get('X-CSRF-Token')
+    return bool(expected and provided and secrets.compare_digest(expected, provided))
+
+
+def safe_next_url(target):
+    if not target:
+        return url_for('index')
+    decoded_target = unquote(target)
+    parsed = urlsplit(decoded_target)
+    if parsed.scheme or parsed.netloc or not target.startswith('/') or decoded_target.startswith('//') or '\\' in decoded_target:
+        return url_for('index')
+    return target
+
+
+@app.before_request
+def enforce_authentication_and_csrf():
+    g.current_user = None
+    if request.endpoint in {'static', 'health'}:
+        return
+
+    if request.endpoint in {'login', 'register'}:
+        if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'} and not valid_csrf_token():
+            abort(403, description='The form expired or its security token was invalid. Please try again.')
+        return
+
+    user_id = session.get('user_id')
+    if user_id is not None:
+        with db_conn() as db:
+            g.current_user = db.execute(
+                'SELECT id, username FROM users WHERE id=?', (user_id,)
+            ).fetchone()
+        if g.current_user is None:
+            session.clear()
+
+    if g.current_user is None:
+        if request.path == '/api' or request.path.startswith('/api/'):
+            return api_error('Authentication required.', 401)
+        return redirect(url_for('login', next=request.full_path if request.query_string else request.path))
+
+    if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'} and not valid_csrf_token():
+        abort(403, description='The form expired or its security token was invalid. Please try again.')
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    next_url = safe_next_url(request.values.get('next'))
+    if request.method == 'POST':
+        username = request.form.get('username', '').strip().lower()
+        password = request.form.get('password', '')
+        with db_conn() as db:
+            user = db.execute(
+                'SELECT id, username, password_hash FROM users WHERE username=?',
+                (username,)
+            ).fetchone()
+        if user and len(password) <= 128 and check_password_hash(user['password_hash'], password):
+            session.clear()
+            session['user_id'] = user['id']
+            session['_csrf_token'] = secrets.token_urlsafe(32)
+            return redirect(next_url)
+        flash('Invalid username or password.', 'error')
+        return render_template('login.html', next_url=next_url), 401
+    return render_template('login.html', next_url=next_url)
+
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    if session.get('user_id') is not None:
+        return redirect(url_for('index'))
+    if request.method == 'GET':
+        return render_template('register.html')
+
+    try:
+        username = validated_username(request.form.get('username', ''))
+    except click.ClickException as error:
+        flash(error.message, 'error')
+        return render_template('register.html'), 400
+
+    password = request.form.get('password', '')
+    confirmation = request.form.get('confirm_password', '')
+    if not 12 <= len(password) <= 128:
+        flash('Password must be between 12 and 128 characters.', 'error')
+        return render_template('register.html'), 400
+    if password != confirmation:
+        flash('Passwords do not match.', 'error')
+        return render_template('register.html'), 400
+
+    try:
+        with db_conn() as db:
+            user_id = create_account(db, username, generate_password_hash(password))
+    except sqlite3.IntegrityError:
+        flash('That username is already in use.', 'error')
+        return render_template('register.html'), 409
+
+    session.clear()
+    session['user_id'] = user_id
+    session['_csrf_token'] = secrets.token_urlsafe(32)
+    flash('Your account is ready.', 'success')
+    return redirect(url_for('index'))
+
+
+@app.post('/logout')
+def logout():
+    session.clear()
+    return redirect(url_for('login'))
+
+
+def current_rate(db, user_id, on_date=None):
     on_date = on_date or date.today().isoformat()
-    row = db.execute('SELECT rate_per_kwh FROM rates WHERE effective_date <= ? ORDER BY effective_date DESC LIMIT 1', (on_date,)).fetchone()
+    row = db.execute(
+        'SELECT rate_per_kwh FROM rates WHERE user_id=? AND effective_date <= ? '
+        'ORDER BY effective_date DESC LIMIT 1',
+        (user_id, on_date)
+    ).fetchone()
     if row:
         return float(row['rate_per_kwh'])
-    row = db.execute('SELECT rate_per_kwh FROM rates ORDER BY effective_date ASC LIMIT 1').fetchone()
+    row = db.execute(
+        'SELECT rate_per_kwh FROM rates WHERE user_id=? ORDER BY effective_date ASC LIMIT 1',
+        (user_id,)
+    ).fetchone()
     return float(row['rate_per_kwh']) if row else 0.0
 
 
-def appliance_estimate(db):
-    row = db.execute('SELECT COALESCE(SUM(wattage * hours_per_day * quantity * 30 / 1000.0), 0) AS kwh FROM appliances').fetchone()
+def appliance_estimate(db, user_id):
+    row = db.execute(
+        'SELECT COALESCE(SUM(wattage * hours_per_day * quantity * 30 / 1000.0), 0) AS kwh '
+        'FROM appliances WHERE user_id=?',
+        (user_id,)
+    ).fetchone()
     return round(float(row['kwh']), 2)
 
 
-def meter_periods(db):
-    rows = db.execute('SELECT * FROM meter_readings ORDER BY reading_date ASC').fetchall()
+def meter_periods(db, user_id):
+    rows = db.execute(
+        'SELECT * FROM meter_readings WHERE user_id=? ORDER BY reading_date ASC',
+        (user_id,)
+    ).fetchall()
     periods = []
     for previous, current in zip(rows, rows[1:]):
         delta = float(current['reading_kwh']) - float(previous['reading_kwh'])
@@ -79,10 +427,13 @@ def meter_periods(db):
     return periods
 
 
-def dashboard_data(db):
-    appliances = db.execute('SELECT * FROM appliances ORDER BY name COLLATE NOCASE').fetchall()
-    periods = meter_periods(db)
-    estimated_kwh = appliance_estimate(db)
+def dashboard_data(db, user_id):
+    appliances = db.execute(
+        'SELECT * FROM appliances WHERE user_id=? ORDER BY name COLLATE NOCASE',
+        (user_id,)
+    ).fetchall()
+    periods = meter_periods(db, user_id)
+    estimated_kwh = appliance_estimate(db, user_id)
     latest_period = periods[-1] if periods else None
     # Normalize the latest meter interval to a 30-day equivalent for a monthly estimate.
     if latest_period:
@@ -90,7 +441,7 @@ def dashboard_data(db):
     else:
         monthly_kwh = estimated_kwh
     monthly_kwh = round(monthly_kwh, 2)
-    rate = current_rate(db)
+    rate = current_rate(db, user_id)
     monthly_cost = monthly_kwh * rate
     total_watts = sum(float(a['wattage']) * int(a['quantity']) for a in appliances)
     top = sorted(appliances, key=lambda a: float(a['wattage']) * float(a['hours_per_day']) * int(a['quantity']), reverse=True)[:3]
@@ -189,18 +540,330 @@ def monthly_chart_data(periods, appliance_usage):
 
 @app.route('/')
 def index():
+    user_id = g.current_user['id']
     with db_conn() as db:
-        appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions = dashboard_data(db)
-        readings = db.execute('SELECT * FROM meter_readings ORDER BY reading_date DESC LIMIT 5').fetchall()
-        rates = db.execute('SELECT * FROM rates ORDER BY effective_date DESC LIMIT 4').fetchall()
+        appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions = dashboard_data(db, user_id)
+        readings = db.execute(
+            'SELECT * FROM meter_readings WHERE user_id=? ORDER BY reading_date DESC LIMIT 5',
+            (user_id,)
+        ).fetchall()
+        rates = db.execute(
+            'SELECT * FROM rates WHERE user_id=? ORDER BY effective_date DESC LIMIT 4',
+            (user_id,)
+        ).fetchall()
     chart_data = monthly_chart_data(periods, appliance_usage_data(appliances))
     return render_template('dashboard.html', appliances=appliances, periods=periods, estimated_kwh=estimated_kwh, monthly_kwh=monthly_kwh,
         latest_period=latest_period, rate=rate, monthly_cost=monthly_cost, total_watts=total_watts,
         suggestions=suggestions, readings=readings, rates=rates, **chart_data)
 
 
+@app.get('/api/appliances')
+def api_appliances():
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        rows = db.execute(
+            'SELECT * FROM appliances WHERE user_id=? ORDER BY name COLLATE NOCASE, id',
+            (user_id,)
+        ).fetchall()
+    return jsonify(appliances=[api_record(row) for row in rows])
+
+
+@app.post('/api/appliances')
+def api_create_appliance():
+    payload, error = api_object()
+    if error is not None:
+        return error
+    appliance, error = validate_appliance_payload(payload)
+    if error:
+        return api_error(error, 400)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        try:
+            cursor = db.execute(
+                'INSERT INTO appliances(user_id,name,wattage,hours_per_day,quantity,category) '
+                'VALUES(?,?,?,?,?,?)',
+                (user_id, appliance['name'], appliance['wattage'], appliance['hours_per_day'],
+                 appliance['quantity'], appliance['category'])
+            )
+        except sqlite3.IntegrityError:
+            return api_error('Appliance could not be created with those values.', 409)
+        row = db.execute(
+            'SELECT * FROM appliances WHERE id=? AND user_id=?',
+            (cursor.lastrowid, user_id)
+        ).fetchone()
+    return jsonify(appliance=api_record(row)), 201, {
+        'Location': url_for('api_appliance_item', item_id=row['id'])
+    }
+
+
+@app.get('/api/appliances/<int:item_id>')
+def api_appliance_item(item_id):
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        row = db.execute(
+            'SELECT * FROM appliances WHERE id=? AND user_id=?',
+            (item_id, user_id)
+        ).fetchone()
+    if row is None:
+        return api_error('Appliance not found.', 404)
+    return jsonify(appliance=api_record(row))
+
+
+@app.put('/api/appliances/<int:item_id>')
+def api_update_appliance(item_id):
+    payload, error = api_object()
+    if error is not None:
+        return error
+    appliance, error = validate_appliance_payload(payload)
+    if error:
+        return api_error(error, 400)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        if db.execute(
+            'SELECT 1 FROM appliances WHERE id=? AND user_id=?', (item_id, user_id)
+        ).fetchone() is None:
+            return api_error('Appliance not found.', 404)
+        db.execute(
+            'UPDATE appliances SET name=?,wattage=?,hours_per_day=?,quantity=?,category=? '
+            'WHERE id=? AND user_id=?',
+            (appliance['name'], appliance['wattage'], appliance['hours_per_day'],
+             appliance['quantity'], appliance['category'], item_id, user_id)
+        )
+        row = db.execute(
+            'SELECT * FROM appliances WHERE id=? AND user_id=?', (item_id, user_id)
+        ).fetchone()
+    return jsonify(appliance=api_record(row))
+
+
+@app.delete('/api/appliances/<int:item_id>')
+def api_delete_appliance(item_id):
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        cursor = db.execute(
+            'DELETE FROM appliances WHERE id=? AND user_id=?', (item_id, user_id)
+        )
+        if cursor.rowcount == 0:
+            return api_error('Appliance not found.', 404)
+    return '', 204
+
+
+@app.get('/api/readings')
+def api_readings():
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        rows = db.execute(
+            'SELECT * FROM meter_readings WHERE user_id=? ORDER BY reading_date DESC',
+            (user_id,)
+        ).fetchall()
+    return jsonify(readings=[api_record(row) for row in rows])
+
+
+@app.post('/api/readings')
+def api_create_reading():
+    payload, error = api_object()
+    if error is not None:
+        return error
+    reading, error = validate_reading_payload(payload)
+    if error:
+        return api_error(error, 400)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        if db.execute(
+            'SELECT 1 FROM meter_readings WHERE user_id=? AND reading_date=?',
+            (user_id, reading['reading_date'])
+        ).fetchone():
+            return api_error('A reading already exists for that date.', 409)
+        order_error = reading_order_error(
+            db, user_id, reading['reading_date'], reading['reading_kwh']
+        )
+        if order_error:
+            return api_error(order_error, 409)
+        try:
+            cursor = db.execute(
+                'INSERT INTO meter_readings(user_id,reading_date,reading_kwh,note) VALUES(?,?,?,?)',
+                (user_id, reading['reading_date'], reading['reading_kwh'], reading['note'])
+            )
+        except sqlite3.IntegrityError:
+            return api_error('A reading already exists for that date.', 409)
+        row = db.execute(
+            'SELECT * FROM meter_readings WHERE id=? AND user_id=?',
+            (cursor.lastrowid, user_id)
+        ).fetchone()
+    return jsonify(reading=api_record(row)), 201, {
+        'Location': url_for('api_reading_item', reading_id=row['id'])
+    }
+
+
+@app.get('/api/readings/<int:reading_id>')
+def api_reading_item(reading_id):
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        row = db.execute(
+            'SELECT * FROM meter_readings WHERE id=? AND user_id=?',
+            (reading_id, user_id)
+        ).fetchone()
+    if row is None:
+        return api_error('Reading not found.', 404)
+    return jsonify(reading=api_record(row))
+
+
+@app.put('/api/readings/<int:reading_id>')
+def api_update_reading(reading_id):
+    payload, error = api_object()
+    if error is not None:
+        return error
+    reading, error = validate_reading_payload(payload)
+    if error:
+        return api_error(error, 400)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        if db.execute(
+            'SELECT 1 FROM meter_readings WHERE id=? AND user_id=?',
+            (reading_id, user_id)
+        ).fetchone() is None:
+            return api_error('Reading not found.', 404)
+        duplicate = db.execute(
+            'SELECT 1 FROM meter_readings WHERE user_id=? AND reading_date=? AND id<>?',
+            (user_id, reading['reading_date'], reading_id)
+        ).fetchone()
+        if duplicate:
+            return api_error('A reading already exists for that date.', 409)
+        order_error = reading_order_error(
+            db, user_id, reading['reading_date'], reading['reading_kwh'], exclude_id=reading_id
+        )
+        if order_error:
+            return api_error(order_error, 409)
+        try:
+            db.execute(
+                'UPDATE meter_readings SET reading_date=?,reading_kwh=?,note=? '
+                'WHERE id=? AND user_id=?',
+                (reading['reading_date'], reading['reading_kwh'], reading['note'], reading_id, user_id)
+            )
+        except sqlite3.IntegrityError:
+            return api_error('A reading already exists for that date.', 409)
+        row = db.execute(
+            'SELECT * FROM meter_readings WHERE id=? AND user_id=?',
+            (reading_id, user_id)
+        ).fetchone()
+    return jsonify(reading=api_record(row))
+
+
+@app.delete('/api/readings/<int:reading_id>')
+def api_delete_reading(reading_id):
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        cursor = db.execute(
+            'DELETE FROM meter_readings WHERE id=? AND user_id=?', (reading_id, user_id)
+        )
+        if cursor.rowcount == 0:
+            return api_error('Reading not found.', 404)
+    return '', 204
+
+
+@app.get('/api/rates')
+def api_rates():
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        rows = db.execute(
+            'SELECT * FROM rates WHERE user_id=? ORDER BY effective_date DESC',
+            (user_id,)
+        ).fetchall()
+    return jsonify(rates=[api_record(row) for row in rows])
+
+
+@app.post('/api/rates')
+def api_create_rate():
+    payload, error = api_object()
+    if error is not None:
+        return error
+    rate, error = validate_rate_payload(payload)
+    if error:
+        return api_error(error, 400)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        if db.execute(
+            'SELECT 1 FROM rates WHERE user_id=? AND effective_date=?',
+            (user_id, rate['effective_date'])
+        ).fetchone():
+            return api_error('A rate already exists for that effective date.', 409)
+        try:
+            cursor = db.execute(
+                'INSERT INTO rates(user_id,effective_date,rate_per_kwh) VALUES(?,?,?)',
+                (user_id, rate['effective_date'], rate['rate_per_kwh'])
+            )
+        except sqlite3.IntegrityError:
+            return api_error('A rate already exists for that effective date.', 409)
+        row = db.execute(
+            'SELECT * FROM rates WHERE id=? AND user_id=?', (cursor.lastrowid, user_id)
+        ).fetchone()
+    return jsonify(rate=api_record(row)), 201, {
+        'Location': url_for('api_rate_item', rate_id=row['id'])
+    }
+
+
+@app.get('/api/rates/<int:rate_id>')
+def api_rate_item(rate_id):
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        row = db.execute(
+            'SELECT * FROM rates WHERE id=? AND user_id=?', (rate_id, user_id)
+        ).fetchone()
+    if row is None:
+        return api_error('Rate not found.', 404)
+    return jsonify(rate=api_record(row))
+
+
+@app.put('/api/rates/<int:rate_id>')
+def api_update_rate(rate_id):
+    payload, error = api_object()
+    if error is not None:
+        return error
+    rate, error = validate_rate_payload(payload)
+    if error:
+        return api_error(error, 400)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        if db.execute(
+            'SELECT 1 FROM rates WHERE id=? AND user_id=?', (rate_id, user_id)
+        ).fetchone() is None:
+            return api_error('Rate not found.', 404)
+        duplicate = db.execute(
+            'SELECT 1 FROM rates WHERE user_id=? AND effective_date=? AND id<>?',
+            (user_id, rate['effective_date'], rate_id)
+        ).fetchone()
+        if duplicate:
+            return api_error('A rate already exists for that effective date.', 409)
+        try:
+            db.execute(
+                'UPDATE rates SET effective_date=?,rate_per_kwh=? WHERE id=? AND user_id=?',
+                (rate['effective_date'], rate['rate_per_kwh'], rate_id, user_id)
+            )
+        except sqlite3.IntegrityError:
+            return api_error('A rate already exists for that effective date.', 409)
+        row = db.execute(
+            'SELECT * FROM rates WHERE id=? AND user_id=?', (rate_id, user_id)
+        ).fetchone()
+    return jsonify(rate=api_record(row))
+
+
+@app.delete('/api/rates/<int:rate_id>')
+def api_delete_rate(rate_id):
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        if db.execute(
+            'SELECT 1 FROM rates WHERE id=? AND user_id=?', (rate_id, user_id)
+        ).fetchone() is None:
+            return api_error('Rate not found.', 404)
+        count = db.execute('SELECT COUNT(*) FROM rates WHERE user_id=?', (user_id,)).fetchone()[0]
+        if count <= 1:
+            return api_error('At least one electricity rate must remain.', 409)
+        db.execute('DELETE FROM rates WHERE id=? AND user_id=?', (rate_id, user_id))
+    return '', 204
+
+
 @app.route('/appliances', methods=['GET', 'POST'])
 def appliances_page():
+    user_id = g.current_user['id']
     with db_conn() as db:
         if request.method == 'POST':
             try:
@@ -211,12 +874,18 @@ def appliances_page():
                 category = request.form.get('category', 'Other')
                 if not name or wattage <= 0 or not 0 <= hours <= 24 or quantity < 1:
                     raise ValueError
-                db.execute('INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)', (name,wattage,hours,quantity,category))
+                db.execute(
+                    'INSERT INTO appliances(user_id,name,wattage,hours_per_day,quantity,category) '
+                    'VALUES(?,?,?,?,?,?)',
+                    (user_id,name,wattage,hours,quantity,category)
+                )
                 db.commit(); flash('Appliance added successfully.', 'success')
             except (ValueError, KeyError):
                 flash('Check the appliance details. Wattage must be positive, hours 0–24, and quantity at least 1.', 'error')
             return redirect(url_for('appliances_page'))
-        total_appliances = db.execute('SELECT COUNT(*) FROM appliances').fetchone()[0]
+        total_appliances = db.execute(
+            'SELECT COUNT(*) FROM appliances WHERE user_id=?', (user_id,)
+        ).fetchone()[0]
         search = request.args.get('q', '').strip()[:80]
         selected_category = request.args.get('category', '').strip()
         sort_by = request.args.get('sort', 'name')
@@ -232,21 +901,23 @@ def appliances_page():
             sort_direction = 'asc'
         categories = [
             row['category'] for row in db.execute(
-                'SELECT DISTINCT category FROM appliances ORDER BY category COLLATE NOCASE'
+                'SELECT DISTINCT category FROM appliances WHERE user_id=? '
+                'ORDER BY category COLLATE NOCASE',
+                (user_id,)
             ).fetchall()
         ]
         if selected_category not in categories:
             selected_category = ''
 
-        filters = []
-        filter_values = []
+        filters = ['user_id = ?']
+        filter_values = [user_id]
         if search:
             filters.append('(name LIKE ? COLLATE NOCASE OR category LIKE ? COLLATE NOCASE)')
             filter_values.extend((f'%{search}%', f'%{search}%'))
         if selected_category:
             filters.append('category = ?')
             filter_values.append(selected_category)
-        where_clause = f" WHERE {' AND '.join(filters)}" if filters else ''
+        where_clause = f" WHERE {' AND '.join(filters)}"
         filtered_count = db.execute(
             f'SELECT COUNT(*) FROM appliances{where_clause}', filter_values
         ).fetchone()[0]
@@ -282,13 +953,18 @@ def appliances_page():
 
 @app.post('/appliances/<int:item_id>/delete')
 def delete_appliance(item_id):
+    user_id = g.current_user['id']
     with db_conn() as db:
-        db.execute('DELETE FROM appliances WHERE id=?', (item_id,)); db.commit()
+        db.execute(
+            'DELETE FROM appliances WHERE id=? AND user_id=?', (item_id, user_id)
+        )
+        db.commit()
     flash('Appliance removed.', 'success'); return redirect(url_for('appliances_page'))
 
 
 @app.route('/readings', methods=['GET', 'POST'])
 def readings_page():
+    user_id = g.current_user['id']
     with db_conn() as db:
         if request.method == 'POST':
             try:
@@ -296,59 +972,90 @@ def readings_page():
                 value = float(request.form['reading_kwh'])
                 note = request.form.get('note', '').strip()
                 if value < 0: raise ValueError
-                previous = db.execute('SELECT reading_kwh FROM meter_readings WHERE reading_date < ? ORDER BY reading_date DESC LIMIT 1', (reading_date,)).fetchone()
-                following = db.execute('SELECT reading_kwh FROM meter_readings WHERE reading_date > ? ORDER BY reading_date ASC LIMIT 1', (reading_date,)).fetchone()
-                if (previous and value < float(previous['reading_kwh'])) or (following and value > float(following['reading_kwh'])):
+                order_error = reading_order_error(db, user_id, reading_date, value)
+                if order_error:
                     flash('Reading must not be lower than the previous reading or higher than the next reading.', 'error')
                 else:
-                    db.execute('INSERT INTO meter_readings(reading_date,reading_kwh,note) VALUES(?,?,?)', (reading_date,value,note)); db.commit()
+                    db.execute(
+                        'INSERT INTO meter_readings(user_id,reading_date,reading_kwh,note) '
+                        'VALUES(?,?,?,?)',
+                        (user_id,reading_date,value,note)
+                    )
+                    db.commit()
                     flash('Meter reading saved.', 'success')
             except sqlite3.IntegrityError:
                 flash('A reading already exists for that date.', 'error')
             except (ValueError, KeyError): flash('Enter a valid date and non-negative meter reading.', 'error')
             return redirect(url_for('readings_page'))
-        rows = db.execute('SELECT * FROM meter_readings ORDER BY reading_date DESC').fetchall()
-        periods = meter_periods(db)
+        rows = db.execute(
+            'SELECT * FROM meter_readings WHERE user_id=? ORDER BY reading_date DESC',
+            (user_id,)
+        ).fetchall()
+        periods = meter_periods(db, user_id)
     return render_template('readings.html', readings=rows, periods=list(reversed(periods)))
 
 
 @app.post('/readings/<int:reading_id>/delete')
 def delete_reading(reading_id):
+    user_id = g.current_user['id']
     with db_conn() as db:
-        db.execute('DELETE FROM meter_readings WHERE id=?', (reading_id,)); db.commit()
+        db.execute(
+            'DELETE FROM meter_readings WHERE id=? AND user_id=?',
+            (reading_id, user_id)
+        )
+        db.commit()
     flash('Meter reading removed.', 'success'); return redirect(url_for('readings_page'))
 
 
 @app.route('/rates', methods=['GET', 'POST'])
 def rates_page():
+    user_id = g.current_user['id']
     with db_conn() as db:
         if request.method == 'POST':
             try:
                 effective = request.form['effective_date']; rate = float(request.form['rate_per_kwh'])
                 if rate < 0: raise ValueError
-                db.execute('INSERT INTO rates(effective_date,rate_per_kwh) VALUES(?,?)', (effective,rate)); db.commit()
+                db.execute(
+                    'INSERT INTO rates(user_id,effective_date,rate_per_kwh) VALUES(?,?,?)',
+                    (user_id,effective,rate)
+                )
+                db.commit()
                 flash('Electricity rate saved.', 'success')
             except sqlite3.IntegrityError: flash('A rate already exists for that effective date.', 'error')
             except (ValueError, KeyError): flash('Enter a valid effective date and non-negative rate.', 'error')
             return redirect(url_for('rates_page'))
-        rows = db.execute('SELECT * FROM rates ORDER BY effective_date DESC').fetchall()
+        rows = db.execute(
+            'SELECT * FROM rates WHERE user_id=? ORDER BY effective_date DESC',
+            (user_id,)
+        ).fetchall()
     return render_template('rates.html', rates=rows)
 
 
 @app.post('/rates/<int:rate_id>/delete')
 def delete_rate(rate_id):
+    user_id = g.current_user['id']
     with db_conn() as db:
-        count = db.execute('SELECT COUNT(*) FROM rates').fetchone()[0]
+        count = db.execute('SELECT COUNT(*) FROM rates WHERE user_id=?', (user_id,)).fetchone()[0]
         if count <= 1: flash('Keep at least one electricity rate.', 'error')
-        else: db.execute('DELETE FROM rates WHERE id=?', (rate_id,)); db.commit(); flash('Rate removed.', 'success')
+        else:
+            db.execute(
+                'DELETE FROM rates WHERE id=? AND user_id=?', (rate_id, user_id)
+            )
+            db.commit()
+            flash('Rate removed.', 'success')
     return redirect(url_for('rates_page'))
 
 
 @app.route('/reports')
 def reports_page():
+    user_id = g.current_user['id']
     with db_conn() as db:
-        appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions = dashboard_data(db)
-        rows = db.execute('SELECT * FROM appliances ORDER BY wattage * hours_per_day * quantity DESC').fetchall()
+        appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions = dashboard_data(db, user_id)
+        rows = db.execute(
+            'SELECT * FROM appliances WHERE user_id=? '
+            'ORDER BY wattage * hours_per_day * quantity DESC',
+            (user_id,)
+        ).fetchall()
     appliance_usage = appliance_usage_data(rows)
     max_appliance_kwh = max((item['monthly_kwh'] for item in appliance_usage), default=0)
     chart_data = monthly_chart_data(periods, appliance_usage)
@@ -364,9 +1071,10 @@ def monthly_chart():
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
+    user_id = g.current_user['id']
     with db_conn() as db:
         monthly = {}
-        for period in meter_periods(db):
+        for period in meter_periods(db, user_id):
             key = period['end'][:7]
             monthly[key] = monthly.get(key, 0) + period['kwh']
     labels = sorted(monthly)[-12:]
@@ -399,7 +1107,13 @@ def monthly_chart():
 
 @app.route('/export/appliances.csv')
 def export_appliances():
-    with db_conn() as db: rows = db.execute('SELECT name,category,wattage,hours_per_day,quantity FROM appliances ORDER BY name').fetchall()
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        rows = db.execute(
+            'SELECT name,category,wattage,hours_per_day,quantity FROM appliances '
+            'WHERE user_id=? ORDER BY name',
+            (user_id,)
+        ).fetchall()
     output = io.StringIO(); writer = csv.writer(output); writer.writerow(['Appliance','Category','Wattage (W)','Hours per day','Quantity'])
     writer.writerows([tuple(r) for r in rows])
     return send_file(io.BytesIO(output.getvalue().encode('utf-8-sig')), mimetype='text/csv', as_attachment=True, download_name='wattwise-appliances.csv')
@@ -410,7 +1124,56 @@ def health(): return jsonify(status='ok')
 
 
 @app.context_processor
-def inject_globals(): return {'today': date.today().isoformat(), 'current_year': date.today().year}
+def inject_globals():
+    return {
+        'today': date.today().isoformat(),
+        'current_year': date.today().year,
+        'csrf_token': csrf_token,
+    }
+
+
+def validated_username(username):
+    normalized = username.strip().lower()
+    if not re.fullmatch(r'[a-z0-9_.-]{3,32}', normalized):
+        raise click.ClickException('Username must be 3-32 characters using letters, numbers, dots, underscores, or hyphens.')
+    return normalized
+
+
+def prompted_password():
+    password = click.prompt('Password', hide_input=True, confirmation_prompt=True)
+    if not 12 <= len(password) <= 128:
+        raise click.ClickException('Password must be between 12 and 128 characters.')
+    return password
+
+
+@app.cli.command('create-user')
+@click.argument('username')
+def create_user(username):
+    """Create a user account; passwords are stored as salted hashes."""
+    username = validated_username(username)
+    password_hash = generate_password_hash(prompted_password())
+    try:
+        with db_conn() as db:
+            create_account(db, username, password_hash)
+    except sqlite3.IntegrityError as error:
+        raise click.ClickException(f'Username "{username}" already exists.') from error
+    click.echo(f'Created user "{username}".')
+
+
+@app.cli.command('set-password')
+@click.argument('username')
+def set_password(username):
+    """Set a new password for an existing user account."""
+    username = validated_username(username)
+    password_hash = generate_password_hash(prompted_password())
+    with db_conn() as db:
+        cursor = db.execute(
+            'UPDATE users SET password_hash=? WHERE username=?',
+            (password_hash, username)
+        )
+        if cursor.rowcount == 0:
+            raise click.ClickException(f'User "{username}" does not exist.')
+    click.echo(f'Updated password for "{username}".')
 
 init_db()
 if __name__ == '__main__':

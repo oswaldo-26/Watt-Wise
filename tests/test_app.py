@@ -1,16 +1,285 @@
 import json
 import re
+import secrets
+import sqlite3
 import pytest
 import app as wattwise
+from werkzeug.security import check_password_hash, generate_password_hash
+
+
+def owner_id(db):
+    return db.execute(
+        'SELECT id FROM users WHERE username=?', ('test-user',)
+    ).fetchone()['id']
+
+
+def insert_appliances(db, appliances):
+    user_id = owner_id(db)
+    db.executemany(
+        'INSERT INTO appliances(user_id,name,wattage,hours_per_day,quantity,category) '
+        'VALUES(?,?,?,?,?,?)',
+        [(user_id, *appliance) for appliance in appliances]
+    )
+
+
+def insert_readings(db, readings):
+    user_id = owner_id(db)
+    db.executemany(
+        'INSERT INTO meter_readings(user_id,reading_date,reading_kwh) VALUES(?,?,?)',
+        [(user_id, *reading) for reading in readings]
+    )
+
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     db = tmp_path / 'test.db'
     monkeypatch.setattr(wattwise, 'DB_PATH', db)
     wattwise.init_db()
-    wattwise.app.config.update(TESTING=True)
+    wattwise.app.config.update(TESTING=True, SECRET_KEY='test-secret')
+    with wattwise.db_conn() as connection:
+        user_id = wattwise.create_account(
+            connection,
+            'test-user',
+            generate_password_hash('test-password-123')
+        )
     with wattwise.app.test_client() as client:
+        token = secrets.token_urlsafe(32)
+        with client.session_transaction() as session:
+            session['user_id'] = user_id
+            session['_csrf_token'] = token
+        client.environ_base['HTTP_X_CSRF_TOKEN'] = token
         yield client
+
+
+def test_unauthenticated_routes_require_login(client):
+    with client.session_transaction() as session:
+        session.clear()
+
+    assert client.get('/health').get_json() == {'status': 'ok'}
+
+    page = client.get('/reports')
+    assert page.status_code == 302
+    assert page.headers['Location'].startswith('/login?next=')
+
+    response = client.get('/api/appliances')
+    assert response.status_code == 401
+    assert response.get_json() == {'error': 'Authentication required.'}
+    denied_write = client.post('/api/appliances', json={})
+    assert denied_write.status_code == 401
+    assert denied_write.get_json() == {'error': 'Authentication required.'}
+
+
+def test_login_logout_and_safe_redirect(client):
+    with client.session_transaction() as session:
+        session.clear()
+
+    login_page = client.get('/login?next=https://example.com')
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data).group(1).decode()
+    assert b'name="next" value="/"' in login_page.data
+    assert b'href="/register">Create an account</a>' in login_page.data
+    encoded_redirect = client.get('/login?next=/%2f%2fevil.example')
+    assert b'name="next" value="/"' in encoded_redirect.data
+
+    invalid = client.post('/login', data={
+        'username': 'test-user',
+        'password': 'wrong-password',
+        'csrf_token': csrf,
+    })
+    assert invalid.status_code == 401
+    assert b'Invalid username or password.' in invalid.data
+
+    login_page = client.get('/login?next=/reports')
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data).group(1).decode()
+    signed_in = client.post('/login', data={
+        'username': 'TEST-USER',
+        'password': 'test-password-123',
+        'csrf_token': csrf,
+        'next': '/reports',
+    })
+    assert signed_in.status_code == 302
+    assert signed_in.headers['Location'] == '/reports'
+    assert client.get('/reports').status_code == 200
+    assert 'HttpOnly' in signed_in.headers['Set-Cookie']
+    assert 'SameSite=Lax' in signed_in.headers['Set-Cookie']
+
+    logout_page = client.get('/rates')
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', logout_page.data).group(1).decode()
+    logged_out = client.post('/logout', data={'csrf_token': csrf})
+    assert logged_out.status_code == 302
+    assert logged_out.headers['Location'] == '/login'
+    assert client.get('/').status_code == 302
+
+
+def test_state_changes_require_a_csrf_token(client):
+    response = client.post(
+        '/api/appliances',
+        json={'name': 'Fan', 'wattage': 50, 'hours_per_day': 2, 'quantity': 1},
+        headers={'X-CSRF-Token': ''}
+    )
+    assert response.status_code == 403
+    assert response.get_json() == {'error': 'The form expired or its security token was invalid. Please try again.'}
+
+    form_response = client.post(
+        '/rates',
+        data={'effective_date': '2026-12-10', 'rate_per_kwh': '13.25'},
+        headers={'X-CSRF-Token': ''}
+    )
+    assert form_response.status_code == 403
+    with wattwise.db_conn() as connection:
+        assert connection.execute('SELECT COUNT(*) FROM rates').fetchone()[0] == 1
+
+
+def test_create_user_command_hashes_password(client):
+    result = wattwise.app.test_cli_runner().invoke(
+        args=['create-user', 'second-user'],
+        input='a-strong-password\na-strong-password\n'
+    )
+    assert result.exit_code == 0, result.output
+    with wattwise.db_conn() as connection:
+        row = connection.execute(
+            'SELECT password_hash FROM users WHERE username=?', ('second-user',)
+        ).fetchone()
+    assert row['password_hash'] != 'a-strong-password'
+    assert check_password_hash(row['password_hash'], 'a-strong-password')
+
+
+def test_signup_and_user_data_are_isolated(client):
+    appliance = client.post('/api/appliances', json={
+        'name': 'Owner fan',
+        'wattage': 60,
+        'hours_per_day': 4,
+        'quantity': 1,
+    }).get_json()['appliance']
+    reading = client.post('/api/readings', json={
+        'reading_date': '2026-12-01',
+        'reading_kwh': 100,
+    }).get_json()['reading']
+    rate = client.post('/api/rates', json={
+        'effective_date': '2026-11-15',
+        'rate_per_kwh': 17,
+    }).get_json()['rate']
+
+    with wattwise.app.test_client() as second_user:
+        page = second_user.get('/register')
+        assert page.status_code == 200
+        assert b'Your appliances, readings, and rates will be private' in page.data
+        csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        mismatch = second_user.post('/register', data={
+            'username': 'second-user',
+            'password': 'another-strong-password',
+            'confirm_password': 'different-password',
+            'csrf_token': csrf,
+        })
+        assert mismatch.status_code == 400
+
+        page = second_user.get('/register')
+        csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        created = second_user.post('/register', data={
+            'username': 'second-user',
+            'password': 'another-strong-password',
+            'confirm_password': 'another-strong-password',
+            'csrf_token': csrf,
+        })
+        assert created.status_code == 302
+        assert created.headers['Location'] == '/'
+        with second_user.session_transaction() as session:
+            second_user.environ_base['HTTP_X_CSRF_TOKEN'] = session['_csrf_token']
+
+        assert second_user.get('/api/appliances').get_json()['appliances'] == []
+        assert second_user.get('/api/readings').get_json()['readings'] == []
+        second_rates = second_user.get('/api/rates').get_json()['rates']
+        assert len(second_rates) == 1
+        assert second_rates[0]['rate_per_kwh'] == 13.2655
+        assert b'Owner fan' not in second_user.get('/appliances').data
+        assert b'2026-12-01' not in second_user.get('/readings').data
+        assert b'17.0000' not in second_user.get('/rates').data
+        assert b'Owner fan' not in second_user.get('/reports').data
+        assert b'Owner fan' not in second_user.get('/export/appliances.csv').data
+        assert second_user.get(f"/api/appliances/{appliance['id']}").status_code == 404
+        assert second_user.get(f"/api/readings/{reading['id']}").status_code == 404
+        assert second_user.get(f"/api/rates/{rate['id']}").status_code == 404
+        assert second_user.delete(f"/api/appliances/{appliance['id']}").status_code == 404
+        assert second_user.delete(f"/api/readings/{reading['id']}").status_code == 404
+        assert second_user.delete(f"/api/rates/{rate['id']}").status_code == 404
+        assert second_user.post(
+            f"/appliances/{appliance['id']}/delete",
+            data={'csrf_token': second_user.environ_base['HTTP_X_CSRF_TOKEN']}
+        ).status_code == 302
+
+        same_day_reading = second_user.post('/api/readings', json={
+            'reading_date': '2026-12-01',
+            'reading_kwh': 500,
+        })
+        assert same_day_reading.status_code == 201
+        same_date_rate = second_user.post('/api/rates', json={
+            'effective_date': '2026-11-15',
+            'rate_per_kwh': 20,
+        })
+        assert same_date_rate.status_code == 201
+
+    assert client.get(f"/api/appliances/{appliance['id']}").status_code == 200
+
+
+def test_legacy_records_are_assigned_to_first_account(tmp_path, monkeypatch):
+    legacy_database = tmp_path / 'legacy.db'
+    with sqlite3.connect(legacy_database) as connection:
+        connection.executescript('''
+            CREATE TABLE appliances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                wattage REAL NOT NULL, hours_per_day REAL NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1, category TEXT NOT NULL DEFAULT 'Other',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE meter_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, reading_date TEXT NOT NULL UNIQUE,
+                reading_kwh REAL NOT NULL, note TEXT DEFAULT ''
+            );
+            CREATE TABLE rates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, effective_date TEXT NOT NULL UNIQUE,
+                rate_per_kwh REAL NOT NULL
+            );
+            INSERT INTO appliances(name,wattage,hours_per_day,quantity,category)
+                VALUES('Legacy fan', 60, 4, 1, 'Cooling');
+            INSERT INTO meter_readings(reading_date,reading_kwh)
+                VALUES('2026-11-01', 100);
+            INSERT INTO rates(effective_date,rate_per_kwh)
+                VALUES('2026-11-01', 13.25);
+        ''')
+
+    monkeypatch.setattr(wattwise, 'DB_PATH', legacy_database)
+    wattwise.app.config.update(TESTING=True, SECRET_KEY='test-secret')
+    wattwise.init_db()
+    with wattwise.app.test_client() as first_account:
+        page = first_account.get('/register')
+        csrf = re.search(rb'name="csrf_token" value="([^"]+)"', page.data).group(1).decode()
+        created = first_account.post('/register', data={
+            'username': 'legacy-owner',
+            'password': 'legacy-owner-password',
+            'confirm_password': 'legacy-owner-password',
+            'csrf_token': csrf,
+        })
+        assert created.status_code == 302
+
+    with wattwise.db_conn() as db:
+        first_user_id = db.execute(
+            'SELECT id FROM users WHERE username=?', ('legacy-owner',)
+        ).fetchone()['id']
+        second_user_id = wattwise.create_account(
+            db, 'another-owner', generate_password_hash('another-owner-password')
+        )
+        for table in ('appliances', 'meter_readings', 'rates'):
+            assert db.execute(
+                f'SELECT COUNT(*) FROM {table} WHERE user_id=?', (first_user_id,)
+            ).fetchone()[0] == 1
+        assert db.execute(
+            'SELECT COUNT(*) FROM appliances WHERE user_id=?', (second_user_id,)
+        ).fetchone()[0] == 0
+        assert db.execute(
+            'SELECT rate_per_kwh FROM rates WHERE user_id=?', (first_user_id,)
+        ).fetchone()[0] == 13.25
+        assert db.execute(
+            'SELECT COUNT(*) FROM rates WHERE user_id=?', (second_user_id,)
+        ).fetchone()[0] == 1
 
 
 def test_dashboard_loads(client):
@@ -23,6 +292,9 @@ def test_header_navigation_shows_page_links_and_active_page(client):
     response = client.get('/rates')
     assert response.status_code == 200
     assert b'aria-label="Page navigation"' in response.data
+    assert b'<div class="sidebar-username">test-user</div>' in response.data
+    assert b'class="sidebar-signout" type="submit">Sign out</button>' in response.data
+    assert response.data.index(b'sidebar-username') < response.data.index(b'sidebar-signout')
     for path in (b'href="/"', b'href="/appliances"', b'href="/readings"', b'href="/rates"', b'href="/reports"'):
         assert path in response.data
     assert b'aria-current="page">Electricity rates</a>' in response.data
@@ -33,7 +305,7 @@ def test_add_appliance_and_estimate(client):
     assert response.status_code == 200
     with wattwise.db_conn() as db:
         assert db.execute('SELECT COUNT(*) FROM appliances').fetchone()[0] == 1
-        assert wattwise.appliance_estimate(db) == 36.0
+        assert wattwise.appliance_estimate(db, owner_id(db)) == 36.0
 
 
 def test_appliances_page_has_card_layout_and_add_modal(client):
@@ -46,9 +318,8 @@ def test_appliances_page_has_card_layout_and_add_modal(client):
 
 def test_appliances_pagination_shows_six_per_page(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            [(f'Appliance {i}', 100, 1, 1, 'Other') for i in range(1, 8)]
+        insert_appliances(
+            db, [(f'Appliance {i}', 100, 1, 1, 'Other') for i in range(1, 8)]
         )
 
     first_page = client.get('/appliances')
@@ -64,18 +335,18 @@ def test_appliances_pagination_shows_six_per_page(client):
 
 def test_appliance_search_category_and_sort_filters_all_pages(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            [
-                ('Portable fan', 75, 8, 2, 'Cooling'),
-                ('Ceiling fan', 50, 5, 1, 'Cooling'),
-                ('Blender', 300, 1, 1, 'Kitchen'),
-            ]
-        )
+        insert_appliances(db, [
+            ('Portable fan', 75, 8, 2, 'Cooling'),
+            ('Ceiling fan', 50, 5, 1, 'Cooling'),
+            ('Blender', 300, 1, 1, 'Kitchen'),
+        ])
 
     response = client.get('/appliances?q=fan&category=Cooling&sort=monthly_use&direction=desc')
     html = response.get_data(as_text=True)
     assert response.status_code == 200
+    assert 'id="applianceFilterPanel" hidden' in html
+    assert 'id="toggleApplianceFilters" type="button" aria-expanded="false"' in html
+    assert 'class="filter-active-indicator"' in html
     assert '2 of 3 appliances' in html
     assert html.count('class="appliance-card"') == 2
     assert html.index('Portable fan') < html.index('Ceiling fan')
@@ -90,14 +361,10 @@ def test_appliance_search_category_and_sort_filters_all_pages(client):
 
 def test_appliance_filters_are_applied_before_pagination_and_preserved(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            [(f'Fan {index}', 50 + index, 2, 1, 'Cooling') for index in range(1, 8)]
+        insert_appliances(
+            db, [(f'Fan {index}', 50 + index, 2, 1, 'Cooling') for index in range(1, 8)]
         )
-        db.execute(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            ('Kitchen fan', 100, 2, 1, 'Kitchen')
-        )
+        insert_appliances(db, [('Kitchen fan', 100, 2, 1, 'Kitchen')])
 
     first_page = client.get('/appliances?q=fan&category=Cooling&sort=monthly_use&direction=desc')
     assert b'Showing 1\xe2\x80\x936 of 7' in first_page.data
@@ -113,7 +380,7 @@ def test_meter_reading_interval(client):
     client.post('/readings', data={'reading_date':'2026-12-01','reading_kwh':'1000','note':''})
     client.post('/readings', data={'reading_date':'2026-12-31','reading_kwh':'1125.5','note':''})
     with wattwise.db_conn() as db:
-        periods = wattwise.meter_periods(db)
+        periods = wattwise.meter_periods(db, owner_id(db))
     assert len(periods) == 1
     assert periods[0]['kwh'] == 125.5
 
@@ -129,18 +396,15 @@ def test_reject_decreasing_meter_reading(client):
 def test_rate_effective_date(client):
     client.post('/rates', data={'effective_date':'2026-12-10','rate_per_kwh':'13.25'})
     with wattwise.db_conn() as db:
-        assert wattwise.current_rate(db, '2026-12-10') == 13.25
+        assert wattwise.current_rate(db, owner_id(db), '2026-12-10') == 13.25
 
 
 def test_reports_visualizes_estimated_appliance_usage(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            [
-                ('High use appliance', 200, 2, 1, 'Other'),
-                ('Low use appliance', 100, 1, 1, 'Other'),
-            ]
-        )
+        insert_appliances(db, [
+            ('High use appliance', 200, 2, 1, 'Other'),
+            ('Low use appliance', 100, 1, 1, 'Other'),
+        ])
 
     response = client.get('/reports')
     assert response.status_code == 200
@@ -154,10 +418,7 @@ def test_reports_visualizes_estimated_appliance_usage(client):
 
 def test_monthly_chart_returns_png_for_meter_history(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO meter_readings(reading_date,reading_kwh) VALUES(?,?)',
-            [('2026-01-01', 100), ('2026-02-01', 150)]
-        )
+        insert_readings(db, [('2026-01-01', 100), ('2026-02-01', 150)])
 
     response = client.get('/chart/monthly.png')
     assert response.status_code == 200
@@ -167,24 +428,18 @@ def test_monthly_chart_returns_png_for_meter_history(client):
 
 def test_reports_month_bar_includes_meter_intervals_and_top_appliances(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO meter_readings(reading_date,reading_kwh) VALUES(?,?)',
-            [
-                ('2026-01-01', 1000),
-                ('2026-02-01', 1100),
-                ('2026-02-15', 1125),
-                ('2026-03-01', 1300),
-            ]
-        )
-        db.executemany(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            [
-                ('High use', 200, 2, 1, 'Other'),
-                ('Medium use', 100, 2, 1, 'Other'),
-                ('Low use', 100, 1, 1, 'Other'),
-                ('Fourth place', 50, 1, 1, 'Other'),
-            ]
-        )
+        insert_readings(db, [
+            ('2026-01-01', 1000),
+            ('2026-02-01', 1100),
+            ('2026-02-15', 1125),
+            ('2026-03-01', 1300),
+        ])
+        insert_appliances(db, [
+            ('High use', 200, 2, 1, 'Other'),
+            ('Medium use', 100, 2, 1, 'Other'),
+            ('Low use', 100, 1, 1, 'Other'),
+            ('Fourth place', 50, 1, 1, 'Other'),
+        ])
 
     response = client.get('/reports')
     assert response.status_code == 200
@@ -214,19 +469,13 @@ def test_reports_month_bar_includes_meter_intervals_and_top_appliances(client):
 
 def test_dashboard_and_reports_share_monthly_chart_and_details(client):
     with wattwise.db_conn() as db:
-        db.executemany(
-            'INSERT INTO meter_readings(reading_date,reading_kwh) VALUES(?,?)',
-            [
-                ('2026-01-15', 1000),
-                ('2026-02-01', 1050),
-                ('2026-02-14', 1120),
-                ('2026-03-01', 1200),
-            ]
-        )
-        db.execute(
-            'INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)',
-            ('Refrigerator', 100, 2, 1, 'Kitchen')
-        )
+        insert_readings(db, [
+            ('2026-01-15', 1000),
+            ('2026-02-01', 1050),
+            ('2026-02-14', 1120),
+            ('2026-03-01', 1200),
+        ])
+        insert_appliances(db, [('Refrigerator', 100, 2, 1, 'Kitchen')])
 
     dashboard = client.get('/').get_data(as_text=True)
     reports = client.get('/reports').get_data(as_text=True)
@@ -243,3 +492,171 @@ def test_dashboard_and_reports_share_monthly_chart_and_details(client):
         ('2026-03', 80),
     ]
     assert dashboard_data == reports_data
+
+
+def test_appliance_api_crud_and_html_page(client):
+    payload = {
+        'name': 'Electric fan',
+        'wattage': 75,
+        'hours_per_day': 8,
+        'quantity': 2,
+        'category': 'Cooling',
+    }
+    created = client.post('/api/appliances', json=payload)
+    assert created.status_code == 201
+    appliance = created.get_json()['appliance']
+    assert appliance['name'] == 'Electric fan'
+    assert 'user_id' not in appliance
+    assert created.headers['Location'].endswith(f"/api/appliances/{appliance['id']}")
+
+    listed = client.get('/api/appliances')
+    assert listed.status_code == 200
+    assert listed.get_json()['appliances'][0]['id'] == appliance['id']
+    assert client.get(created.headers['Location']).get_json()['appliance'] == appliance
+
+    payload['name'] = 'Updated fan'
+    updated = client.put(created.headers['Location'], json=payload)
+    assert updated.status_code == 200
+    assert updated.get_json()['appliance']['name'] == 'Updated fan'
+
+    page = client.get('/appliances')
+    assert page.status_code == 200
+    assert b'data-api-delete="/api/appliances/' in page.data
+
+    deleted = client.delete(created.headers['Location'])
+    assert deleted.status_code == 204
+    assert deleted.data == b''
+    assert client.get(created.headers['Location']).status_code == 404
+
+
+def test_api_validation_and_errors_use_one_json_shape(client):
+    invalid = client.post('/api/appliances', json={
+        'name': 'Fan',
+        'wattage': 0,
+        'hours_per_day': 8,
+        'quantity': 1,
+    })
+    assert invalid.status_code == 400
+    assert invalid.get_json() == {'error': 'Wattage must be greater than 0.'}
+
+    wrong_content_type = client.post(
+        '/api/appliances', data='{}', content_type='text/plain'
+    )
+    assert wrong_content_type.status_code == 400
+    assert set(wrong_content_type.get_json()) == {'error'}
+
+    malformed_json = client.post(
+        '/api/appliances', data='{"name":', content_type='application/json'
+    )
+    assert malformed_json.status_code == 400
+    assert set(malformed_json.get_json()) == {'error'}
+
+    missing = client.get('/api/unknown-resource')
+    assert missing.status_code == 404
+    assert set(missing.get_json()) == {'error'}
+
+
+def test_reading_api_enforces_chronological_values_and_supports_crud(client):
+    first = client.post('/api/readings', json={
+        'reading_date': '2026-11-01',
+        'reading_kwh': 1000,
+        'note': 'Start',
+    })
+    assert first.status_code == 201
+
+    second = client.post('/api/readings', json={
+        'reading_date': '2026-11-03',
+        'reading_kwh': 1200,
+    })
+    assert second.status_code == 201
+
+    duplicate = client.post('/api/readings', json={
+        'reading_date': '2026-11-01',
+        'reading_kwh': 1001,
+    })
+    assert duplicate.status_code == 409
+    assert set(duplicate.get_json()) == {'error'}
+
+    out_of_order = client.post('/api/readings', json={
+        'reading_date': '2026-11-02',
+        'reading_kwh': 1300,
+    })
+    assert out_of_order.status_code == 409
+
+    reading_url = first.headers['Location']
+    updated = client.put(reading_url, json={
+        'reading_date': '2026-11-01',
+        'reading_kwh': 1050,
+        'note': 'Updated start',
+    })
+    assert updated.status_code == 200
+    assert updated.get_json()['reading']['reading_kwh'] == 1050
+    assert client.get('/api/readings').status_code == 200
+
+    second_url = second.headers['Location']
+    moved = client.put(second_url, json={
+        'reading_date': '2026-11-02',
+        'reading_kwh': 1150,
+        'note': 'Moved earlier',
+    })
+    assert moved.status_code == 200
+    assert moved.get_json()['reading']['reading_date'] == '2026-11-02'
+
+    deleted = client.delete(second_url)
+    assert deleted.status_code == 204
+    assert client.get(second.headers['Location']).status_code == 404
+
+    invalid_date = client.post('/api/readings', json={
+        'reading_date': 'not-a-date',
+        'reading_kwh': 1,
+    })
+    assert invalid_date.status_code == 400
+    assert set(invalid_date.get_json()) == {'error'}
+
+
+def test_rate_api_crud_and_preserves_last_rate(client):
+    original_rates = client.get('/api/rates')
+    assert original_rates.status_code == 200
+    assert len(original_rates.get_json()['rates']) == 1
+
+    last_rate = original_rates.get_json()['rates'][0]
+    protected = client.delete(f"/api/rates/{last_rate['id']}")
+    assert protected.status_code == 409
+    assert set(protected.get_json()) == {'error'}
+
+    created = client.post('/api/rates', json={
+        'effective_date': '2026-01-01',
+        'rate_per_kwh': 13.25,
+    })
+    assert created.status_code == 201
+    rate_url = created.headers['Location']
+    assert client.get(rate_url).status_code == 200
+
+    duplicate = client.post('/api/rates', json={
+        'effective_date': '2026-01-01',
+        'rate_per_kwh': 14,
+    })
+    assert duplicate.status_code == 409
+
+    updated = client.put(rate_url, json={
+        'effective_date': '2026-02-01',
+        'rate_per_kwh': 13.5,
+    })
+    assert updated.status_code == 200
+    assert updated.get_json()['rate']['rate_per_kwh'] == 13.5
+
+    deleted = client.delete(rate_url)
+    assert deleted.status_code == 204
+    assert client.get(rate_url).status_code == 404
+
+
+def test_existing_form_routes_still_accept_appliance_posts(client):
+    response = client.post('/appliances', data={
+        'name': 'Legacy form fan',
+        'wattage': '60',
+        'hours_per_day': '4',
+        'quantity': '1',
+        'category': 'Cooling',
+    }, follow_redirects=True)
+    assert response.status_code == 200
+    assert b'Legacy form fan' in response.data

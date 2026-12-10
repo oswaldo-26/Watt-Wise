@@ -1,1 +1,46 @@
-{% extends 'base.html' %}{% block title %}Electricity rates{% endblock %}{% block page_heading %}Electricity rate settings{% endblock %}{% block content %}<div class="welcome-row"><div><h1>Make every estimate count.</h1><p>Maintain your electricity price per kilowatt-hour. The sample CENPELCO residential rate is ₱13.2655/kWh, effective November 2026 (VAT-exclusive). A rate applies from its effective date until the next rate takes effect.</p></div></div><div class="split-layout"><section class="panel form-panel"><div class="eyebrow">RATE CONFIGURATION</div><h2>Add an electricity rate</h2><form method="post" class="form-grid"><label class="full">Effective date<input type="date" name="effective_date" value="{{ today }}" required></label><label class="full">Rate per kWh (₱)<input type="number" name="rate_per_kwh" min="0" step="0.0001" placeholder="e.g. 13.2655" required><small class="field-help">CENPELCO residential reference: ₱13.2655/kWh for November 2026, VAT-exclusive. Confirm the latest rate on your own bill before relying on an estimate.</small></label><div class="full"><button class="btn btn-primary">Save rate</button></div></form></section><section class="panel list-panel"><div class="panel-head"><div><div class="eyebrow">RATE HISTORY</div><h2>{{ rates|length }} saved rate{{ '' if rates|length==1 else 's' }}</h2></div></div><div class="table-wrap"><table><thead><tr><th>EFFECTIVE DATE</th><th>RATE / KWH</th><th></th></tr></thead><tbody>{% for r in rates %}<tr><td>{{ r.effective_date }}</td><td class="number">₱{{ '%.4f'|format(r.rate_per_kwh) }}</td><td><form method="post" action="{{ url_for('delete_rate',rate_id=r.id) }}" onsubmit="return confirm('Remove this rate?')"><button class="icon-btn danger">×</button></form></td></tr>{% endfor %}</tbody></table></div><p class="field-help">The rate effective on the current date is used for the dashboard estimate.</p></section></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Electricity rates{% endblock %}
+{% block page_heading %}Electricity rate settings{% endblock %}
+{% block content %}
+<div class="welcome-row">
+  <div>
+    <h1>Make every estimate count.</h1>
+    <p>Maintain your electricity price per kilowatt-hour. The sample CENPELCO residential rate is ₱13.2655/kWh, effective November 2026 (VAT-exclusive). A rate applies from its effective date until the next rate takes effect.</p>
+  </div>
+</div>
+<div class="split-layout">
+  <section class="panel form-panel">
+    <div class="eyebrow">RATE CONFIGURATION</div>
+    <h2>Add an electricity rate</h2>
+    <form method="post" class="form-grid">
+      {% include '_csrf_field.html' %}
+      <label class="full">Effective date<input type="date" name="effective_date" value="{{ today }}" required></label>
+      <label class="full">Rate per kWh (₱)<input type="number" name="rate_per_kwh" min="0" step="0.0001" placeholder="e.g. 13.2655" required><small class="field-help">CENPELCO residential reference: ₱13.2655/kWh for November 2026, VAT-exclusive. Confirm the latest rate on your own bill before relying on an estimate.</small></label>
+      <div class="full"><button class="btn btn-primary">Save rate</button></div>
+    </form>
+  </section>
+  <section class="panel list-panel">
+    <div class="panel-head"><div><div class="eyebrow">RATE HISTORY</div><h2>{{ rates|length }} saved rate{{ '' if rates|length==1 else 's' }}</h2></div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>EFFECTIVE DATE</th><th>RATE / KWH</th><th></th></tr></thead>
+        <tbody>
+          {% for r in rates %}
+          <tr>
+            <td>{{ r.effective_date }}</td>
+            <td class="number">₱{{ '%.4f'|format(r.rate_per_kwh) }}</td>
+            <td>
+              <form method="post" action="{{ url_for('delete_rate',rate_id=r.id) }}" onsubmit="return confirm('Remove this rate?')">
+                {% include '_csrf_field.html' %}
+                <button class="icon-btn danger">×</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="field-help">The rate effective on the current date is used for the dashboard estimate.</p>
+  </section>
+</div>
+{% endblock %}

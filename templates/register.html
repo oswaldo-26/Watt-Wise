@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4f7d32">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Create account · WattWise</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="login-shell">
+    <section class="panel login-panel">
+      <a class="brand login-brand" href="{{ url_for('register') }}">
+        <span class="brand-mark">ϟ</span>
+        <span>Watt<span class="brand-light">Wise</span><small>ENERGY COMPANION</small></span>
+      </a>
+      <div class="eyebrow">GET STARTED</div>
+      <h1>Create your account</h1>
+      <p class="login-description">Your appliances, readings, and rates will be private to your account.</p>
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        <div class="flash-stack" role="alert">
+          {% for category, message in messages %}
+          <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      {% endwith %}
+      <form method="post" action="{{ url_for('register') }}" class="form-grid login-form">
+        {% include '_csrf_field.html' %}
+        <label class="full">Username<input name="username" autocomplete="username" required minlength="3" maxlength="32" autofocus></label>
+        <label class="full">Password<input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="128"><small class="field-help">Use 12 to 128 characters.</small></label>
+        <label class="full">Confirm password<input type="password" name="confirm_password" autocomplete="new-password" required minlength="12" maxlength="128"></label>
+        <div class="full"><button class="btn btn-primary" type="submit">Create account</button></div>
+      </form>
+      <p class="login-switch">Already have an account? <a href="{{ url_for('login') }}">Sign in</a></p>
+    </section>
+  </main>
+</body>
+</html>

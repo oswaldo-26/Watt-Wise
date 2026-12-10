@@ -19,9 +19,18 @@
       <div class="eyebrow">YOUR HOUSEHOLD</div>
       <h2>{{ filtered_count }} of {{ total_appliances }} appliance{{ '' if total_appliances==1 else 's' }}</h2>
     </div>
+    {% if total_appliances %}
+    {% set filters_active = search or selected_category or sort_by!='name' or sort_direction!='asc' %}
+    <button class="appliance-filter-toggle" id="toggleApplianceFilters" type="button" aria-expanded="false" aria-controls="applianceFilterPanel" aria-label="Show filters">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.5 7.2v5.1l-3 1.7v-6.8L4 5z"></path></svg>
+      <span>Filters</span>
+      {% if filters_active %}<span class="filter-active-indicator" aria-hidden="true"></span>{% endif %}
+    </button>
+    {% endif %}
   </div>
 
   {% if total_appliances %}
+  <div class="appliance-filter-panel" id="applianceFilterPanel" hidden>
   <form class="appliance-filters" method="get" action="{{ url_for('appliances_page') }}">
     <label>Search appliances<input type="search" name="q" value="{{ search }}" maxlength="80" placeholder="Name or category"></label>
     <label>Category
@@ -50,6 +59,7 @@
     <a class="filter-clear" href="{{ url_for('appliances_page') }}">Clear</a>
     {% endif %}
   </form>
+  </div>
   {% endif %}
 
   {% if appliances %}
@@ -64,7 +74,8 @@
           {% elif a.category=='Entertainment' %}▣
           {% else %}ϟ{% endif %}
         </div>
-        <form method="post" action="{{ url_for('delete_appliance',item_id=a.id) }}" onsubmit="return confirm('Remove this appliance?')">
+        <form method="post" action="{{ url_for('delete_appliance',item_id=a.id) }}" data-api-delete="{{ url_for('api_appliance_item',item_id=a.id) }}" onsubmit="return confirm('Remove this appliance?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button class="icon-btn danger" title="Remove {{ a.name }}" aria-label="Remove {{ a.name }}">×</button>
         </form>
       </div>
@@ -142,6 +153,8 @@
     <h2 id="applianceModalTitle">Add an appliance</h2>
   </div>
   <form method="post" class="form-grid modal-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="full flash error appliance-api-error" id="applianceApiError" role="alert" hidden></div>
     <label class="full">Appliance name<input name="name" placeholder="e.g. Electric fan" required maxlength="80"></label>
     <label>Rated power (watts)<input name="wattage" type="number" min="0.1" step="0.1" placeholder="e.g. 75" required></label>
     <label>Hours used per day<input name="hours_per_day" type="number" min="0" max="24" step="0.25" placeholder="e.g. 8" required></label>
@@ -166,6 +179,95 @@
   const cancelApplianceModal=document.getElementById('cancelApplianceModal');
   const applianceForm=document.querySelector('.modal-form');
   const monthlyUsagePreview=document.getElementById('monthlyUsagePreview');
+  const applianceApiError=document.getElementById('applianceApiError');
+  const csrfToken=document.querySelector('meta[name="csrf-token"]').content;
+  const filterToggle=document.getElementById('toggleApplianceFilters');
+  const filterPanel=document.getElementById('applianceFilterPanel');
+  filterToggle?.addEventListener('click',()=>{
+    const expanded=filterToggle.getAttribute('aria-expanded')==='true';
+    filterToggle.setAttribute('aria-expanded',String(!expanded));
+    filterToggle.setAttribute('aria-label',expanded?'Show filters':'Hide filters');
+    filterPanel.hidden=expanded;
+  });
+  const applianceNoticeKey='wattwise-appliance-notice';
+  function showApplianceNotice(){
+    let message;
+    try{
+      message=sessionStorage.getItem(applianceNoticeKey);
+      if(message)sessionStorage.removeItem(applianceNoticeKey);
+    }catch(error){
+      return;
+    }
+    if(!message)return;
+    let stack=document.querySelector('.flash-stack');
+    if(!stack){
+      stack=document.createElement('div');
+      stack.className='flash-stack';
+      stack.setAttribute('role','status');
+      stack.setAttribute('aria-live','polite');
+      document.querySelector('.content').prepend(stack);
+    }
+    const notice=document.createElement('div');
+    notice.className='flash success';
+    notice.textContent=message;
+    stack.append(notice);
+  }
+  function reloadWithApplianceNotice(message){
+    try{
+      sessionStorage.setItem(applianceNoticeKey,message);
+    }catch(error){
+      window.location.reload();
+      return;
+    }
+    window.location.reload();
+  }
+  showApplianceNotice();
+  function showApplianceApiError(message){
+    applianceApiError.textContent=message;
+    applianceApiError.hidden=false;
+  }
+  applianceForm?.addEventListener('submit',async event=>{
+    event.preventDefault();
+    applianceApiError.hidden=true;
+    const submitButton=applianceForm.querySelector('[type="submit"]');
+    submitButton.disabled=true;
+    const payload=Object.fromEntries(new FormData(applianceForm).entries());
+    payload.wattage=Number(payload.wattage);
+    payload.hours_per_day=Number(payload.hours_per_day);
+    payload.quantity=Number(payload.quantity);
+    try{
+      const response=await fetch('{{ url_for("api_create_appliance") }}',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken},
+        body:JSON.stringify(payload)
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error||'The appliance could not be saved.');
+      reloadWithApplianceNotice('Appliance added successfully.');
+    }catch(error){
+      showApplianceApiError(error instanceof Error?error.message:'Could not save the appliance. Please try again.');
+    }finally{
+      submitButton.disabled=false;
+    }
+  });
+  document.querySelectorAll('form[data-api-delete]').forEach(form=>{
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const button=form.querySelector('button');
+      button.disabled=true;
+      try{
+        const response=await fetch(form.dataset.apiDelete,{method:'DELETE',headers:{'Accept':'application/json','X-CSRF-Token':csrfToken}});
+        if(response.status!==204){
+          const result=await response.json();
+          throw new Error(result.error||'The appliance could not be removed.');
+        }
+        reloadWithApplianceNotice('Appliance removed.');
+      }catch(error){
+        window.alert(error instanceof Error?error.message:'Could not remove the appliance. Please try again.');
+        button.disabled=false;
+      }
+    });
+  });
   function updateMonthlyUsagePreview(){
     const wattageInput=applianceForm.querySelector('[name="wattage"]');
     const hoursInput=applianceForm.querySelector('[name="hours_per_day"]');

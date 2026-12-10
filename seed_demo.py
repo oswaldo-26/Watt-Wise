@@ -35,34 +35,45 @@ READINGS = [
 def seed_demo_data():
     wattwise.init_db()
     with wattwise.db_conn() as db:
+        user = db.execute('SELECT id FROM users ORDER BY id LIMIT 1').fetchone()
+        if user is None:
+            raise RuntimeError('Create a WattWise account before seeding demo data.')
+        user_id = user['id']
+
         # Keep the requested November reference rate and make it active for
         # the current December demo period as well. Only replace the app's
         # untouched original ₱12.00 placeholder; preserve other user rates.
         db.execute(
-            "INSERT INTO rates(effective_date, rate_per_kwh) VALUES (?, ?) "
-            "ON CONFLICT(effective_date) DO UPDATE SET rate_per_kwh=excluded.rate_per_kwh",
-            (RATE_EFFECTIVE_DATE, DEMO_RATE),
+            "INSERT INTO rates(user_id,effective_date,rate_per_kwh) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id,effective_date) DO UPDATE SET rate_per_kwh=excluded.rate_per_kwh",
+            (user_id, RATE_EFFECTIVE_DATE, DEMO_RATE),
         )
         db.execute(
-            "UPDATE rates SET rate_per_kwh=? WHERE effective_date='2026-12-01' AND rate_per_kwh=12.0",
-            (DEMO_RATE,),
+            "UPDATE rates SET rate_per_kwh=? WHERE user_id=? AND effective_date='2026-12-01' AND rate_per_kwh=12.0",
+            (DEMO_RATE, user_id),
         )
 
-        appliance_count = db.execute("SELECT COUNT(*) FROM appliances").fetchone()[0]
+        appliance_count = db.execute(
+            "SELECT COUNT(*) FROM appliances WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
         if appliance_count == 0:
             db.executemany(
-                "INSERT INTO appliances(name,wattage,hours_per_day,quantity,category) VALUES(?,?,?,?,?)",
-                APPLIANCES,
+                "INSERT INTO appliances(user_id,name,wattage,hours_per_day,quantity,category) "
+                "VALUES(?,?,?,?,?,?)",
+                [(user_id, *appliance) for appliance in APPLIANCES],
             )
             print(f"Added {len(APPLIANCES)} sample appliances.")
         else:
             print(f"Kept existing appliance records ({appliance_count}); no appliance samples added.")
 
-        reading_count = db.execute("SELECT COUNT(*) FROM meter_readings").fetchone()[0]
+        reading_count = db.execute(
+            "SELECT COUNT(*) FROM meter_readings WHERE user_id=?", (user_id,)
+        ).fetchone()[0]
         if reading_count == 0:
             db.executemany(
-                "INSERT INTO meter_readings(reading_date,reading_kwh,note) VALUES(?,?,?)",
-                READINGS,
+                "INSERT INTO meter_readings(user_id,reading_date,reading_kwh,note) "
+                "VALUES(?,?,?,?)",
+                [(user_id, *reading) for reading in READINGS],
             )
             print(f"Added {len(READINGS)} sample meter readings.")
         else:

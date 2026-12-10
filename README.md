@@ -19,20 +19,26 @@ A responsive Flask + SQLite application for recording household appliances, logg
    ```powershell
    pip install -r requirements.txt
    ```
-6. Start the application:
+6. Configure a stable session-signing key:
+   ```powershell
+   $env:SECRET_KEY = py -c "import secrets; print(secrets.token_hex(32))"
+   ```
+   Save the generated `SECRET_KEY` outside the repository and reuse it when restarting the app.
+7. Start the application:
    ```powershell
    python app.py
    ```
-7. Open `http://127.0.0.1:5000` in a browser.
+8. Open `http://127.0.0.1:8000` and choose **Create an account**.
 
 ## Run on macOS / Linux
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 python app.py
 ```
-Then open `http://127.0.0.1:5000`.
+Then open `http://127.0.0.1:8000` and choose **Create an account**.
 
 ## Run tests
 ```bash
@@ -55,11 +61,46 @@ pytest -q
 - Appliance CSV export
 - Responsive mobile and desktop UI
 
+## RESTful API
+
+The API provides JSON CRUD for appliances, cumulative meter readings, and effective-dated electricity rates. The Appliances page uses the appliance API for creating and deleting records; existing HTML form routes remain available as a fallback. All tracker pages and API endpoints require a signed-in account; login, static assets, and `/health` are public. API clients use the session cookie established through `/login`; include the CSRF token from the authenticated page's `<meta name="csrf-token">` in the `X-CSRF-Token` header for `POST`, `PUT`, and `DELETE`. All write requests require `Content-Type: application/json`. `PUT` replaces the complete resource representation.
+
+| Method | Path | Description | Request body | Sample response | Access |
+|---|---|---|---|---|---|
+| GET | `/api/appliances` | List appliances | — | `200 {"appliances":[{"id":1,"name":"Fan","wattage":75.0,"hours_per_day":8.0,"quantity":1,"category":"Cooling","created_at":"2026-12-10 08:00:00"}]}` | Signed-in account |
+| GET | `/api/appliances/<id>` | Get one appliance | — | `200 {"appliance":{"id":1,"name":"Fan","wattage":75.0,"hours_per_day":8.0,"quantity":1,"category":"Cooling","created_at":"2026-12-10 08:00:00"}}` | Signed-in account |
+| POST | `/api/appliances` | Create appliance | `{"name":"Fan","wattage":75,"hours_per_day":8,"quantity":1,"category":"Cooling"}` | `201 {"appliance":{"id":1,"name":"Fan","wattage":75.0,"hours_per_day":8.0,"quantity":1,"category":"Cooling","created_at":"2026-12-10 08:00:00"}}` plus `Location` header | Signed-in account; CSRF header |
+| PUT | `/api/appliances/<id>` | Replace appliance | Same fields as create | `200 {"appliance":{"id":1,"name":"Ceiling fan","wattage":75.0,"hours_per_day":8.0,"quantity":1,"category":"Cooling","created_at":"2026-12-10 08:00:00"}}` | Signed-in account; CSRF header |
+| DELETE | `/api/appliances/<id>` | Delete appliance | — | `204` with an empty body | Signed-in account; CSRF header |
+| GET | `/api/readings` | List readings, newest first | — | `200 {"readings":[{"id":1,"reading_date":"2026-11-01","reading_kwh":1000.0,"note":""}]}` | Signed-in account |
+| GET | `/api/readings/<id>` | Get one reading | — | `200 {"reading":{"id":1,"reading_date":"2026-11-01","reading_kwh":1000.0,"note":""}}` | Signed-in account |
+| POST | `/api/readings` | Create reading | `{"reading_date":"2026-11-01","reading_kwh":1000,"note":"Start"}` | `201 {"reading":{"id":1,"reading_date":"2026-11-01","reading_kwh":1000.0,"note":"Start"}}` plus `Location` header | Signed-in account; CSRF header |
+| PUT | `/api/readings/<id>` | Replace reading | Same fields as create | `200 {"reading":{"id":1,"reading_date":"2026-11-01","reading_kwh":1050.0,"note":"Updated"}}` | Signed-in account; CSRF header |
+| DELETE | `/api/readings/<id>` | Delete reading | — | `204` with an empty body | Signed-in account; CSRF header |
+| GET | `/api/rates` | List rates, newest first | — | `200 {"rates":[{"id":1,"effective_date":"2026-11-01","rate_per_kwh":13.2655}]}` | Signed-in account |
+| GET | `/api/rates/<id>` | Get one rate | — | `200 {"rate":{"id":1,"effective_date":"2026-11-01","rate_per_kwh":13.2655}}` | Signed-in account |
+| POST | `/api/rates` | Create rate | `{"effective_date":"2026-11-01","rate_per_kwh":13.2655}` | `201 {"rate":{"id":1,"effective_date":"2026-11-01","rate_per_kwh":13.2655}}` plus `Location` header | Signed-in account; CSRF header |
+| PUT | `/api/rates/<id>` | Replace rate | Same fields as create | `200 {"rate":{"id":1,"effective_date":"2026-11-01","rate_per_kwh":13.5}}` | Signed-in account; CSRF header |
+| DELETE | `/api/rates/<id>` | Delete rate; the final saved rate cannot be deleted | — | `204` with an empty body; `409` if it is the last rate | Signed-in account; CSRF header |
+
+Validation errors return `400`, missing resources return `404`, and duplicate dates, out-of-order meter readings, or attempts to remove the last rate return `409`. Errors use `{"error":"..."}`. For example, `POST /api/appliances` with a zero wattage returns `400 {"error":"Wattage must be greater than 0."}`.
+
+## Authentication
+
+Users can create an account from the sign-in page. Appliances, meter readings, and rates are isolated by account. The first account adopts any existing records from before account ownership; later accounts start with empty records and their own default electricity rate. There is no role hierarchy; each account controls its own records.
+
+```powershell
+python -m flask --app app create-user <username>
+python -m flask --app app set-password <username>
+```
+
+The CLI commands are optional account-management alternatives; Flask initializes the SQLite schema automatically. Usernames are 3–32 letters, numbers, dots, underscores, or hyphens. Passwords must be 12–128 characters; Werkzeug stores a salted password hash, not the password. Login uses a signed session cookie with `HttpOnly` and `SameSite=Lax`; state-changing form and API requests require a CSRF token. Configure a stable, unpredictable `SECRET_KEY` in the environment. For HTTPS deployments, set `WATTWISE_COOKIE_SECURE=1`. Keep the app behind HTTPS and do not expose the Flask development server directly to the internet.
+
 ## Important setup note
 The initial electricity rate is **₱13.2655/kWh as a sample value only**. Replace it with the rate applicable to your household bill under **Electricity rates**. The bill estimate is a simplified estimate and excludes fixed charges, taxes, adjustments, discounts and other provider-specific bill items.
 
 ## Data storage
-SQLite database file `wattwise.db` is created automatically in the project folder on first run. Keep a backup of this file to preserve records.
+SQLite database file `wattwise.db` is created automatically in the project folder on first run. Keep a backup of this file to preserve accounts and their records.
 
 ## Technology
 Python, Flask, SQLite, HTML, CSS, JavaScript for navigation, chart interactions, table search/sorting, and live appliance estimates, pytest. No Node.js backend.
