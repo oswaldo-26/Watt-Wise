@@ -64,6 +64,18 @@ def test_unauthenticated_routes_require_login(client):
     assert b'clear visual hierarchy' in comparison.data
     assert b'enter information with confidence' in comparison.data
     assert b'connect their consumption patterns with actions' in comparison.data
+    assert b'images/ui-before/dashboard.png' in comparison.data
+    assert b'images/ui-before/appliances.png' in comparison.data
+    assert b'images/ui-before/reports.png' in comparison.data
+    assert b'images/ui-after/dashboard.png' in comparison.data
+    assert b'images/ui-after/appliances.png' in comparison.data
+    assert b'images/ui-after/reports.png' in comparison.data
+    assert b'id="comparisonLightbox"' in comparison.data
+    assert b'static/comparison.js' in comparison.data
+    assert client.get('/static/comparison.js').status_code == 200
+    for version in ('ui-before', 'ui-after'):
+        for image in ('dashboard.png', 'appliances.png', 'reports.png'):
+            assert client.get(f'/static/images/{version}/{image}').status_code == 200
 
     page = client.get('/reports')
     assert page.status_code == 302

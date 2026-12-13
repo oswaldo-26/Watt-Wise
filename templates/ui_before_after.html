@@ -33,17 +33,15 @@
         <div class="comparison-grid">
           <article class="comparison-card">
             <div class="comparison-card-heading"><span>BEFORE</span><strong>First AI-generated UI</strong></div>
-            <div class="comparison-placeholder" aria-label="Dashboard before picture placeholder">
-              <span>Dashboard image</span>
-              <small>Before</small>
-            </div>
+            <button class="comparison-image-button" type="button" aria-label="Enlarge AI-generated dashboard screenshot">
+              <img class="comparison-screenshot" src="{{ url_for('static', filename='images/ui-before/dashboard.png') }}" alt="AI-generated WattWise dashboard">
+            </button>
           </article>
           <article class="comparison-card">
             <div class="comparison-card-heading"><span>AFTER</span><strong>Refined WattWise UI</strong></div>
-            <div class="comparison-placeholder" aria-label="Dashboard after picture placeholder">
-              <span>Dashboard image</span>
-              <small>After</small>
-            </div>
+            <button class="comparison-image-button" type="button" aria-label="Enlarge refined dashboard screenshot">
+              <img class="comparison-screenshot" src="{{ url_for('static', filename='images/ui-after/dashboard.png') }}" alt="Refined WattWise dashboard">
+            </button>
           </article>
         </div>
       </section>
@@ -54,17 +52,15 @@
         <div class="comparison-grid">
           <article class="comparison-card">
             <div class="comparison-card-heading"><span>BEFORE</span><strong>First AI-generated UI</strong></div>
-            <div class="comparison-placeholder" aria-label="Add appliance before picture placeholder">
-              <span>Add appliance image</span>
-              <small>Before</small>
-            </div>
+            <button class="comparison-image-button" type="button" aria-label="Enlarge AI-generated appliance library screenshot">
+              <img class="comparison-screenshot" src="{{ url_for('static', filename='images/ui-before/appliances.png') }}" alt="AI-generated WattWise appliance library">
+            </button>
           </article>
           <article class="comparison-card">
             <div class="comparison-card-heading"><span>AFTER</span><strong>Refined WattWise UI</strong></div>
-            <div class="comparison-placeholder" aria-label="Add appliance after picture placeholder">
-              <span>Add appliance image</span>
-              <small>After</small>
-            </div>
+            <button class="comparison-image-button" type="button" aria-label="Enlarge refined appliance library screenshot">
+              <img class="comparison-screenshot" src="{{ url_for('static', filename='images/ui-after/appliances.png') }}" alt="Refined WattWise appliance library">
+            </button>
           </article>
         </div>
       </section>
@@ -75,21 +71,24 @@
         <div class="comparison-grid">
           <article class="comparison-card">
             <div class="comparison-card-heading"><span>BEFORE</span><strong>First AI-generated UI</strong></div>
-            <div class="comparison-placeholder" aria-label="Report and insights before picture placeholder">
-              <span>Report and insights image</span>
-              <small>Before</small>
-            </div>
+            <button class="comparison-image-button" type="button" aria-label="Enlarge AI-generated reports screenshot">
+              <img class="comparison-screenshot" src="{{ url_for('static', filename='images/ui-before/reports.png') }}" alt="AI-generated WattWise reports and insights">
+            </button>
           </article>
           <article class="comparison-card">
             <div class="comparison-card-heading"><span>AFTER</span><strong>Refined WattWise UI</strong></div>
-            <div class="comparison-placeholder" aria-label="Report and insights after picture placeholder">
-              <span>Report and insights image</span>
-              <small>After</small>
-            </div>
+            <button class="comparison-image-button" type="button" aria-label="Enlarge refined reports screenshot">
+              <img class="comparison-screenshot" src="{{ url_for('static', filename='images/ui-after/reports.png') }}" alt="Refined WattWise reports and insights">
+            </button>
           </article>
         </div>
       </section>
     </div>
   </main>
+  <dialog class="comparison-lightbox" id="comparisonLightbox" aria-label="Enlarged UI screenshot">
+    <button class="comparison-lightbox-close" type="button" aria-label="Close enlarged screenshot">×</button>
+    <img class="comparison-lightbox-image" alt="">
+  </dialog>
+  <script defer src="{{ url_for('static', filename='comparison.js') }}"></script>
 </body>
 </html>
