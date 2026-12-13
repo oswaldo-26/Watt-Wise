@@ -87,6 +87,10 @@ Validation errors return `400`, missing resources return `404`, and duplicate da
 
 ## Authentication
 
+The login screen includes a **Use demo account** button with sample appliances,
+meter readings, and a reference electricity rate. It creates the isolated
+`demo` account on first use; credentials are `demo` / `demo123456789`.
+
 Users can create an account from the sign-in page. Appliances, meter readings, and rates are isolated by account. The first account adopts any existing records from before account ownership; later accounts start with empty records and their own default electricity rate. There is no role hierarchy; each account controls its own records.
 
 ```powershell

@@ -110,6 +110,37 @@ def test_login_logout_and_safe_redirect(client):
     assert client.get('/').status_code == 302
 
 
+def test_demo_account_is_shown_and_can_log_in(client):
+    with client.session_transaction() as session:
+        session.clear()
+
+    login_page = client.get('/login')
+    assert b'DEMO ACCOUNT' in login_page.data
+    assert b'demo123456789' in login_page.data
+
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data).group(1).decode()
+    signed_in = client.post('/login', data={
+        'username': 'demo',
+        'password': 'demo123456789',
+        'csrf_token': csrf,
+        'next': '/reports',
+    })
+    assert signed_in.status_code == 302
+    assert signed_in.headers['Location'] == '/reports'
+    assert client.get('/reports').status_code == 200
+
+    with wattwise.db_conn() as connection:
+        demo_id = connection.execute(
+            'SELECT id FROM users WHERE username=?', ('demo',)
+        ).fetchone()['id']
+        assert connection.execute(
+            'SELECT COUNT(*) FROM appliances WHERE user_id=?', (demo_id,)
+        ).fetchone()[0] == 8
+        assert connection.execute(
+            'SELECT COUNT(*) FROM meter_readings WHERE user_id=?', (demo_id,)
+        ).fetchone()[0] == 4
+
+
 def test_state_changes_require_a_csrf_token(client):
     response = client.post(
         '/api/appliances',

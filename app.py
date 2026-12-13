@@ -18,6 +18,68 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get('WATTWISE_COOKIE_SECURE', '').lower() in {'1', 'true', 'yes'},
 )
 
+DEMO_USERNAME = 'demo'
+DEMO_PASSWORD = 'demo123456789'
+
+
+def ensure_demo_account(db):
+    user = db.execute(
+        'SELECT id, password_hash FROM users WHERE username=?', (DEMO_USERNAME,)
+    ).fetchone()
+    if user is None:
+        user_id = create_account(
+            db,
+            DEMO_USERNAME,
+            generate_password_hash(DEMO_PASSWORD),
+        )
+    else:
+        user_id = user['id']
+        db.execute(
+            'UPDATE users SET password_hash=? WHERE id=?',
+            (generate_password_hash(DEMO_PASSWORD), user_id),
+        )
+
+    ensure_default_rate(db, user_id)
+
+    if db.execute(
+        'SELECT 1 FROM appliances WHERE user_id=? LIMIT 1', (user_id,)
+    ).fetchone() is None:
+        db.executemany(
+            'INSERT INTO appliances(user_id,name,wattage,hours_per_day,quantity,category) '
+            'VALUES(?,?,?,?,?,?)',
+            [
+                (user_id, 'Split-type air conditioner', 900, 6.0, 1, 'Cooling'),
+                (user_id, 'Two-door refrigerator', 120, 24.0, 1, 'Kitchen'),
+                (user_id, 'Electric fan', 55, 10.0, 2, 'Cooling'),
+                (user_id, 'Rice cooker', 700, 1.2, 1, 'Kitchen'),
+                (user_id, 'LED lights', 9, 5.0, 6, 'Lighting'),
+                (user_id, 'LED television', 80, 4.0, 1, 'Entertainment'),
+                (user_id, 'Laptop', 65, 5.0, 1, 'Electronics'),
+                (user_id, 'Washing machine', 500, 0.22, 1, 'Laundry'),
+            ],
+        )
+
+    if db.execute(
+        'SELECT 1 FROM meter_readings WHERE user_id=? LIMIT 1', (user_id,)
+    ).fetchone() is None:
+        db.executemany(
+            'INSERT INTO meter_readings(user_id,reading_date,reading_kwh,note) '
+            'VALUES(?,?,?,?)',
+            [
+                (user_id, '2026-10-01', 8450.0, 'Demo opening meter reading'),
+                (user_id, '2026-10-31', 8742.5, 'Demo end-of-October reading'),
+                (user_id, '2026-11-30', 9048.0, 'Demo end-of-November reading'),
+                (user_id, '2026-12-09', 9140.0, 'Demo latest reading'),
+            ],
+        )
+
+    db.execute(
+        'INSERT INTO rates(user_id,effective_date,rate_per_kwh) VALUES(?,?,?) '
+        'ON CONFLICT(user_id,effective_date) DO UPDATE SET rate_per_kwh=excluded.rate_per_kwh',
+        (user_id, '2026-11-01', 13.2655),
+    )
+    return user_id
+
 
 @contextmanager
 def db_conn():
@@ -326,18 +388,35 @@ def login():
         username = request.form.get('username', '').strip().lower()
         password = request.form.get('password', '')
         with db_conn() as db:
-            user = db.execute(
-                'SELECT id, username, password_hash FROM users WHERE username=?',
-                (username,)
-            ).fetchone()
+            if username == DEMO_USERNAME and password == DEMO_PASSWORD:
+                user_id = ensure_demo_account(db)
+                user = db.execute(
+                    'SELECT id, username, password_hash FROM users WHERE id=?',
+                    (user_id,),
+                ).fetchone()
+            else:
+                user = db.execute(
+                    'SELECT id, username, password_hash FROM users WHERE username=?',
+                    (username,)
+                ).fetchone()
         if user and len(password) <= 128 and check_password_hash(user['password_hash'], password):
             session.clear()
             session['user_id'] = user['id']
             session['_csrf_token'] = secrets.token_urlsafe(32)
             return redirect(next_url)
         flash('Invalid username or password.', 'error')
-        return render_template('login.html', next_url=next_url), 401
-    return render_template('login.html', next_url=next_url)
+        return render_template(
+            'login.html',
+            next_url=next_url,
+            demo_username=DEMO_USERNAME,
+            demo_password=DEMO_PASSWORD,
+        ), 401
+    return render_template(
+        'login.html',
+        next_url=next_url,
+        demo_username=DEMO_USERNAME,
+        demo_password=DEMO_PASSWORD,
+    )
 
 
 @app.route('/register', methods=['GET', 'POST'])

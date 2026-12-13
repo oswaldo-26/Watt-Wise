@@ -37,6 +37,19 @@
         <label class="full">Password<input type="password" name="password" autocomplete="current-password" required maxlength="128"></label>
         <div class="full"><button class="btn btn-primary" type="submit">Sign in</button></div>
       </form>
+      <div class="demo-account">
+        <div>
+          <span class="demo-account-label">DEMO ACCOUNT</span>
+          <p><strong>{{ demo_username }}</strong> / <code>{{ demo_password }}</code></p>
+        </div>
+        <form method="post" action="{{ url_for('login', next=next_url) }}">
+          {% include '_csrf_field.html' %}
+          <input type="hidden" name="next" value="{{ next_url }}">
+          <input type="hidden" name="username" value="{{ demo_username }}">
+          <input type="hidden" name="password" value="{{ demo_password }}">
+          <button class="btn btn-secondary" type="submit">Use demo account</button>
+        </form>
+      </div>
       <p class="login-switch">New to WattWise? <a href="{{ url_for('register') }}">Create an account</a></p>
     </section>
   </main>
