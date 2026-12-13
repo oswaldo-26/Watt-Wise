@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4f7d32">
+  <title>UI Before and After · WattWise</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="comparison-shell">
+    <header class="comparison-header">
+      <a class="brand" href="{{ url_for('login') }}">
+        <span class="brand-mark">ϟ</span>
+        <span>Watt<span class="brand-light">Wise</span><small>ENERGY COMPANION</small></span>
+      </a>
+      <a class="comparison-back" href="{{ url_for('login') }}">← Back to sign in</a>
+    </header>
+
+    <section class="comparison-intro">
+      <div class="eyebrow">DESIGN COMPARISON</div>
+      <h1>UI Before and After</h1>
+      <p>From the first AI-generated interface to the refined WattWise design.</p>
+    </section>
+
+    <div class="comparison-list">
+      <section class="comparison-section" aria-labelledby="dashboard-comparison">
+        <h2 id="dashboard-comparison">Dashboard</h2>
+        <p class="comparison-reason">We made the dashboard easier to scan by bringing household usage, estimated costs, and recent activity into a clear visual hierarchy. The goal is to help people understand their energy use quickly and know where to look next.</p>
+        <div class="comparison-grid">
+          <article class="comparison-card">
+            <div class="comparison-card-heading"><span>BEFORE</span><strong>First AI-generated UI</strong></div>
+            <div class="comparison-placeholder" aria-label="Dashboard before picture placeholder">
+              <span>Dashboard image</span>
+              <small>Before</small>
+            </div>
+          </article>
+          <article class="comparison-card">
+            <div class="comparison-card-heading"><span>AFTER</span><strong>Refined WattWise UI</strong></div>
+            <div class="comparison-placeholder" aria-label="Dashboard after picture placeholder">
+              <span>Dashboard image</span>
+              <small>After</small>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="comparison-section" aria-labelledby="appliance-comparison">
+        <h2 id="appliance-comparison">Add Appliance</h2>
+        <p class="comparison-reason">We made appliance entry more straightforward by clarifying the details people need to provide and showing how an appliance affects estimated monthly use. This helps users enter information with confidence and understand its impact right away.</p>
+        <div class="comparison-grid">
+          <article class="comparison-card">
+            <div class="comparison-card-heading"><span>BEFORE</span><strong>First AI-generated UI</strong></div>
+            <div class="comparison-placeholder" aria-label="Add appliance before picture placeholder">
+              <span>Add appliance image</span>
+              <small>Before</small>
+            </div>
+          </article>
+          <article class="comparison-card">
+            <div class="comparison-card-heading"><span>AFTER</span><strong>Refined WattWise UI</strong></div>
+            <div class="comparison-placeholder" aria-label="Add appliance after picture placeholder">
+              <span>Add appliance image</span>
+              <small>After</small>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="comparison-section" aria-labelledby="reports-comparison">
+        <h2 id="reports-comparison">Report and Insights</h2>
+        <p class="comparison-reason">We organized reports around understandable usage trends and practical energy-saving insights. Clearer presentation helps users connect their consumption patterns with actions they can take to manage household electricity use.</p>
+        <div class="comparison-grid">
+          <article class="comparison-card">
+            <div class="comparison-card-heading"><span>BEFORE</span><strong>First AI-generated UI</strong></div>
+            <div class="comparison-placeholder" aria-label="Report and insights before picture placeholder">
+              <span>Report and insights image</span>
+              <small>Before</small>
+            </div>
+          </article>
+          <article class="comparison-card">
+            <div class="comparison-card-heading"><span>AFTER</span><strong>Refined WattWise UI</strong></div>
+            <div class="comparison-placeholder" aria-label="Report and insights after picture placeholder">
+              <span>Report and insights image</span>
+              <small>After</small>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

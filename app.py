@@ -355,7 +355,7 @@ def safe_next_url(target):
 @app.before_request
 def enforce_authentication_and_csrf():
     g.current_user = None
-    if request.endpoint in {'static', 'health'}:
+    if request.endpoint in {'static', 'health', 'ui_before_after'}:
         return
 
     if request.endpoint in {'login', 'register'}:
@@ -417,6 +417,11 @@ def login():
         demo_username=DEMO_USERNAME,
         demo_password=DEMO_PASSWORD,
     )
+
+
+@app.route('/ui-before-after')
+def ui_before_after():
+    return render_template('ui_before_after.html')
 
 
 @app.route('/register', methods=['GET', 'POST'])

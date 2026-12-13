@@ -56,6 +56,14 @@ def test_unauthenticated_routes_require_login(client):
         session.clear()
 
     assert client.get('/health').get_json() == {'status': 'ok'}
+    comparison = client.get('/ui-before-after')
+    assert comparison.status_code == 200
+    assert b'Dashboard' in comparison.data
+    assert b'Add Appliance' in comparison.data
+    assert b'Report and Insights' in comparison.data
+    assert b'clear visual hierarchy' in comparison.data
+    assert b'enter information with confidence' in comparison.data
+    assert b'connect their consumption patterns with actions' in comparison.data
 
     page = client.get('/reports')
     assert page.status_code == 302
@@ -77,6 +85,7 @@ def test_login_logout_and_safe_redirect(client):
     csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data).group(1).decode()
     assert b'name="next" value="/"' in login_page.data
     assert b'href="/register">Create an account</a>' in login_page.data
+    assert b'href="/ui-before-after">UI Before and After</a>' in login_page.data
     encoded_redirect = client.get('/login?next=/%2f%2fevil.example')
     assert b'name="next" value="/"' in encoded_redirect.data
 
