@@ -355,7 +355,7 @@ def safe_next_url(target):
 @app.before_request
 def enforce_authentication_and_csrf():
     g.current_user = None
-    if request.endpoint in {'static', 'health', 'ui_before_after'}:
+    if request.endpoint in {'static', 'health', 'ui_before_after', 'architecture_page'}:
         return
 
     if request.endpoint in {'login', 'register'}:
@@ -639,6 +639,11 @@ def index():
     return render_template('dashboard.html', appliances=appliances, periods=periods, estimated_kwh=estimated_kwh, monthly_kwh=monthly_kwh,
         latest_period=latest_period, rate=rate, monthly_cost=monthly_cost, total_watts=total_watts,
         suggestions=suggestions, readings=readings, rates=rates, **chart_data)
+
+
+@app.route('/architecture')
+def architecture_page():
+    return render_template('architecture.html')
 
 
 @app.get('/api/appliances')

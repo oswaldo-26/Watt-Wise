@@ -80,6 +80,9 @@ def test_unauthenticated_routes_require_login(client):
     page = client.get('/reports')
     assert page.status_code == 302
     assert page.headers['Location'].startswith('/login?next=')
+    architecture = client.get('/architecture')
+    assert architecture.status_code == 200
+    assert b'How WattWise works' in architecture.data
 
     response = client.get('/api/appliances')
     assert response.status_code == 401
@@ -97,6 +100,7 @@ def test_login_logout_and_safe_redirect(client):
     csrf = re.search(rb'name="csrf_token" value="([^"]+)"', login_page.data).group(1).decode()
     assert b'name="next" value="/"' in login_page.data
     assert b'href="/register">Create an account</a>' in login_page.data
+    assert b'class="btn btn-secondary" href="/architecture">View system architecture</a>' in login_page.data
     assert b'href="/ui-before-after">UI Before and After</a>' in login_page.data
     encoded_redirect = client.get('/login?next=/%2f%2fevil.example')
     assert b'name="next" value="/"' in encoded_redirect.data
@@ -349,7 +353,18 @@ def test_header_navigation_shows_page_links_and_active_page(client):
     assert response.data.index(b'sidebar-username') < response.data.index(b'sidebar-signout')
     for path in (b'href="/"', b'href="/appliances"', b'href="/readings"', b'href="/rates"', b'href="/reports"'):
         assert path in response.data
+    assert b'href="/architecture"' not in response.data
     assert b'aria-current="page">Electricity rates</a>' in response.data
+
+
+def test_system_architecture_page_describes_application_layers(client):
+    response = client.get('/architecture')
+    assert response.status_code == 200
+    for section in (b'Web browser', b'Flask app', b'SQLite database', b'CSRF token'):
+        assert section in response.data
+    assert b'href="/architecture"' not in response.data
+    assert b'id="primaryNavigation"' not in response.data
+    assert b'aria-label="Page navigation"' not in response.data
 
 
 def test_add_appliance_and_estimate(client):

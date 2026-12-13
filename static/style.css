@@ -904,3 +904,18 @@ body.navigation-open{overflow:hidden}
 .comparison-reason{max-width:900px;margin:-5px 0 20px;color:#34452b;font-size:16px;line-height:1.75}.comparison-back{color:#31551f;font-size:15px}.comparison-intro p{color:#46563b;font-size:18px;line-height:1.65}.comparison-section h2{color:#26391e;font-size:25px}.comparison-card-heading{padding:16px 18px}.comparison-card-heading span{color:#31551f;font-size:12px}.comparison-card-heading strong{color:#26391e;font-size:15px}.comparison-placeholder{color:#35452c;font-size:15px}.comparison-placeholder small{font-size:12px}
 .comparison-screenshot{display:block;width:calc(100% - 28px);height:auto;margin:14px;border:1px solid #e7e3c9;border-radius:10px}
 .comparison-image-button{display:block;width:100%;padding:0;border:0;background:transparent;text-align:inherit;cursor:zoom-in}.comparison-image-button:focus-visible{outline:3px solid #4f7d32;outline-offset:-3px}.comparison-lightbox{position:fixed;box-sizing:border-box;max-width:96vw;max-height:96vh;padding:48px 16px 16px;border:0;border-radius:12px;background:#111;color:#fff;overflow:auto}.comparison-lightbox::backdrop{background:rgba(9,15,12,.84);backdrop-filter:blur(2px)}.comparison-lightbox-image{display:block;max-width:calc(96vw - 32px);width:auto;height:auto;object-fit:contain;border-radius:4px}.comparison-lightbox-close{position:absolute;top:8px;right:10px;width:36px;height:36px;border:0;border-radius:50%;background:#303030;color:#fff;font-size:26px;line-height:1;cursor:pointer}.comparison-lightbox-close:hover,.comparison-lightbox-close:focus-visible{background:#4f7d32}
+.architecture-overview{margin-bottom:16px}
+.architecture-flow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);align-items:stretch;gap:14px}
+.architecture-node{padding:18px;border:1px solid #e7e3c9;border-radius:10px;background:#fffdf7}
+.architecture-step{color:#4f7d32;font-size:9px;font-weight:800;letter-spacing:.1em}
+.architecture-node h3{margin:8px 0;font:700 15px Manrope;color:#293a21}
+.architecture-node p,.architecture-details p{margin:0;color:#69745f;font-size:12px;line-height:1.7}
+.architecture-arrow{align-self:center;color:#8da374;font-size:22px;font-weight:700}
+.architecture-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.architecture-details .panel h2{margin-bottom:9px}
+.architecture-notes{color:#69745f;font-size:12px;line-height:1.7}
+.architecture-notes p{margin:8px 0 0}
+.architecture-notes strong{color:#293a21}
+.login-architecture{margin:14px 0 0;text-align:center}
+.login-architecture .btn{width:100%}
+@media(max-width:760px){.architecture-flow{grid-template-columns:1fr}.architecture-arrow{justify-self:center;transform:rotate(90deg)}.architecture-details{grid-template-columns:1fr;gap:12px}}

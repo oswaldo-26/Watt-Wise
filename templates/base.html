@@ -13,6 +13,7 @@
 </head>
 <body>
   <div class="app-shell">
+    {% if request.endpoint != 'architecture_page' %}
     <aside class="sidebar" id="appSidebar" aria-hidden="true" inert>
       <a class="brand" href="{{ url_for('index') }}">
         <span class="brand-mark">ϟ</span>
@@ -36,13 +37,17 @@
       </div>
       {% endif %}
     </aside>
+    {% endif %}
     <main class="main">
       <header class="topbar">
+        {% if request.endpoint != 'architecture_page' %}
         <button class="menu-toggle" id="menuToggle" aria-label="Open navigation" aria-controls="primaryNavigation" aria-expanded="false">☰</button>
+        {% endif %}
         <div class="topbar-heading">
           <div class="eyebrow">HOUSEHOLD ENERGY MANAGEMENT</div>
           <div class="top-title">{% block page_heading %}Overview{% endblock %}</div>
         </div>
+        {% if request.endpoint != 'architecture_page' %}
         <nav class="topbar-nav" aria-label="Page navigation">
           <a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint=='index' else '' }}" {% if request.endpoint=='index' %}aria-current="page"{% endif %}>Overview</a>
           <a href="{{ url_for('appliances_page') }}" class="{{ 'active' if request.endpoint=='appliances_page' else '' }}" {% if request.endpoint=='appliances_page' %}aria-current="page"{% endif %}>Appliances</a>
@@ -50,6 +55,7 @@
           <a href="{{ url_for('rates_page') }}" class="{{ 'active' if request.endpoint=='rates_page' else '' }}" {% if request.endpoint=='rates_page' %}aria-current="page"{% endif %}>Electricity rates</a>
           <a href="{{ url_for('reports_page') }}" class="{{ 'active' if request.endpoint=='reports_page' else '' }}" {% if request.endpoint=='reports_page' %}aria-current="page"{% endif %}>Reports</a>
         </nav>
+        {% endif %}
         <div class="topbar-actions">
           {% block header_actions %}{% endblock %}
         </div>

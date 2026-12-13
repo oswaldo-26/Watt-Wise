@@ -1,0 +1,69 @@
+{% extends 'base.html' %}
+{% block title %}System architecture{% endblock %}
+{% block page_heading %}System architecture{% endblock %}
+{% block content %}
+<div class="welcome-row">
+  <div>
+    <h1>How WattWise works</h1>
+    <p>A compact overview of the app's layers, data flow, and safeguards.</p>
+  </div>
+  <a class="btn btn-primary" href="{{ url_for('index') }}">← Back to overview</a>
+</div>
+
+<section class="panel architecture-overview">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">REQUEST AND DATA FLOW</div>
+      <h2>From household input to energy insights</h2>
+      <p>The browser sends a request to Flask, which validates and processes it before reading or writing account data in SQLite.</p>
+    </div>
+  </div>
+  <div class="architecture-flow" aria-label="WattWise system flow">
+    <article class="architecture-node">
+      <span class="architecture-step">01 · PRESENTATION</span>
+      <h3>Web browser</h3>
+      <p>Jinja-rendered pages, responsive CSS, and JavaScript for charts, navigation, and interactive forms.</p>
+    </article>
+    <span class="architecture-arrow" aria-hidden="true">→</span>
+    <article class="architecture-node">
+      <span class="architecture-step">02 · APPLICATION</span>
+      <h3>Flask app</h3>
+      <p>Routes handle page requests and JSON APIs; application logic validates records and calculates usage and bill estimates.</p>
+    </article>
+    <span class="architecture-arrow" aria-hidden="true">→</span>
+    <article class="architecture-node">
+      <span class="architecture-step">03 · STORAGE</span>
+      <h3>SQLite database</h3>
+      <p>Stores accounts, appliances, cumulative meter readings, and effective-dated electricity rates.</p>
+    </article>
+  </div>
+</section>
+
+<div class="architecture-details">
+  <section class="panel">
+    <div class="eyebrow">USER EXPERIENCE</div>
+    <h2>Presentation layer</h2>
+    <p>Server-rendered templates provide the dashboard and tracker pages. Static JavaScript enhances navigation, appliance interactions, and monthly chart details without a separate frontend build.</p>
+  </section>
+  <section class="panel">
+    <div class="eyebrow">BUSINESS RULES</div>
+    <h2>Application layer</h2>
+    <p>Flask serves HTML pages and REST-style JSON endpoints. It checks input, keeps user records isolated, and derives consumption and estimates from appliance settings, meter readings, and saved rates.</p>
+  </section>
+  <section class="panel">
+    <div class="eyebrow">PERSISTENCE</div>
+    <h2>Data layer</h2>
+    <p>SQLite persists the app's records locally. Queries scope household data to the signed-in account; foreign-key constraints help maintain record relationships.</p>
+  </section>
+  <section class="panel">
+    <div class="eyebrow">ACCESS AND SAFETY</div>
+    <h2>Request safeguards</h2>
+    <p>Signed-in sessions protect tracker pages and APIs. Passwords are stored as salted hashes, and state-changing form and API requests require a CSRF token.</p>
+  </section>
+</div>
+
+<section class="panel architecture-notes">
+  <div class="eyebrow">TECHNOLOGY STACK</div>
+  <p><strong>Python + Flask</strong> for routes and calculations · <strong>SQLite</strong> for persistence · <strong>Jinja, HTML, and CSS</strong> for pages · <strong>JavaScript</strong> for browser interactions.</p>
+</section>
+{% endblock %}
