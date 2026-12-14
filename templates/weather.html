@@ -1,0 +1,85 @@
+{% extends 'base.html' %}
+{% block title %}Weather & usage outlook{% endblock %}
+{% block page_heading %}Weather & usage outlook{% endblock %}
+{% block content %}
+<section class="panel weather-location-panel">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">WEATHER-BASED PLANNING</div>
+      <h2>Plan around your local forecast</h2>
+      <p>See upcoming weather and the cooling appliances you may want to plan for.</p>
+    </div>
+    <span class="weather-location-icon" aria-hidden="true">☀️</span>
+  </div>
+  <button class="btn btn-primary" id="weatherPlannerButton" type="button">Get my 7-day forecast</button>
+  <p class="weather-privacy">Your browser asks for location only after you click. Approximate coordinates go directly to Open-Meteo; WattWise does not store your location.</p>
+  <p class="weather-planner-status" id="weatherPlannerStatus" role="status" aria-live="polite">Weather is optional. Your saved appliance schedules are shown below as estimates.</p>
+</section>
+
+<div class="weather-planner-grid">
+  <section class="panel weather-current-card" id="weatherCurrentCard" aria-labelledby="weatherCurrentHeading" hidden>
+    <div class="eyebrow">RIGHT NOW</div>
+    <h2 id="weatherCurrentHeading">Current conditions</h2>
+    <div class="weather-current-summary">
+      <span class="weather-current-icon" id="weatherCurrentIcon" aria-hidden="true"></span>
+      <div>
+        <strong id="weatherCurrentTemperature"></strong>
+        <span class="weather-current-condition" id="weatherCurrentCondition"></span>
+        <small id="weatherCurrentFeelsLike"></small>
+      </div>
+    </div>
+    <div class="weather-current-humidity"><span aria-hidden="true">💧</span> Humidity <strong id="weatherCurrentHumidity"></strong></div>
+  </section>
+
+  <section class="panel weather-forecast-panel" id="weatherForecastPanel" aria-labelledby="weatherForecastHeading" hidden>
+    <div class="panel-head">
+      <div>
+        <div class="eyebrow">NEXT 7 DAYS</div>
+        <h2 id="weatherForecastHeading">Local forecast</h2>
+      </div>
+      <span class="forecast-icon" aria-hidden="true">▦</span>
+    </div>
+    <div class="weather-forecast-grid" id="weatherForecastGrid"></div>
+    <small class="weather-attribution">Forecast by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></small>
+  </section>
+</div>
+
+<section class="panel weather-appliance-panel" aria-labelledby="weatherAppliancesHeading">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">POSSIBLE COOLING USE</div>
+      <h2 id="weatherAppliancesHeading">Your cooling appliances</h2>
+      <p>Weather-sensitive devices from your appliance list.</p>
+    </div>
+    <span class="weather-appliance-heading-icon" aria-hidden="true">❄</span>
+  </div>
+  <p class="weather-appliance-explanation">A forecast day is flagged as warm when its high reaches 30°C. The estimates below use each appliance’s saved wattage, quantity, and daily hours; they are not predictions of actual use.</p>
+  <p class="weather-hot-summary" id="weatherHotSummary" role="status" aria-live="polite">Get a forecast to see which days may call for cooling.</p>
+  {% if cooling_appliances %}
+  <div class="weather-appliance-list">
+    {% for appliance in cooling_appliances %}
+    {% set daily_kwh = appliance.wattage * appliance.hours_per_day * appliance.quantity / 1000 %}
+    <article class="weather-appliance">
+      <span class="weather-appliance-icon" aria-hidden="true">❄</span>
+      <div class="weather-appliance-name">
+        <strong>{{ appliance.name }}</strong>
+        <small>{{ appliance.quantity }} {{ 'unit' if appliance.quantity == 1 else 'units' }} · {{ '%.1f'|format(appliance.hours_per_day) }} scheduled hours/day</small>
+      </div>
+      <div class="weather-appliance-estimate">
+        <strong>{{ '%.2f'|format(daily_kwh) }} kWh/day</strong>
+        <small>About ₱{{ '%.2f'|format(daily_kwh * rate) }}/day at your current rate</small>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="weather-empty-appliances">
+    <strong>No cooling appliances in your list yet</strong>
+    <p>Add your air conditioner or fans with the <b>Cooling</b> category to include them here.</p>
+    <a class="text-link" href="{{ url_for('appliances_page') }}">Manage appliances →</a>
+  </div>
+  {% endif %}
+  <p class="weather-estimate-note">These are schedule-based estimates, not measured consumption. A hot forecast does not confirm that an appliance will be used.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='weather-page.js') }}" defer></script>{% endblock %}

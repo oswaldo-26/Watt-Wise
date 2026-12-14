@@ -26,6 +26,7 @@
         <a class="nav-link {{ 'active' if request.endpoint=='readings_page' else '' }}" href="{{ url_for('readings_page') }}"><span>◷</span> Meter readings</a>
         <a class="nav-link {{ 'active' if request.endpoint=='rates_page' else '' }}" href="{{ url_for('rates_page') }}"><span>₱</span> Electricity rates</a>
         <a class="nav-link {{ 'active' if request.endpoint=='reports_page' else '' }}" href="{{ url_for('reports_page') }}"><span>▥</span> Reports & insights</a>
+        <a class="nav-link {{ 'active' if request.endpoint=='weather_page' else '' }}" href="{{ url_for('weather_page') }}"><span>☀</span> Weather & usage</a>
       </nav>
       {% if g.current_user %}
       <div class="sidebar-account">
@@ -54,6 +55,7 @@
           <a href="{{ url_for('readings_page') }}" class="{{ 'active' if request.endpoint=='readings_page' else '' }}" {% if request.endpoint=='readings_page' %}aria-current="page"{% endif %}>Meter readings</a>
           <a href="{{ url_for('rates_page') }}" class="{{ 'active' if request.endpoint=='rates_page' else '' }}" {% if request.endpoint=='rates_page' %}aria-current="page"{% endif %}>Electricity rates</a>
           <a href="{{ url_for('reports_page') }}" class="{{ 'active' if request.endpoint=='reports_page' else '' }}" {% if request.endpoint=='reports_page' %}aria-current="page"{% endif %}>Reports</a>
+          <a href="{{ url_for('weather_page') }}" class="{{ 'active' if request.endpoint=='weather_page' else '' }}" {% if request.endpoint=='weather_page' %}aria-current="page"{% endif %}>Weather</a>
         </nav>
         {% endif %}
         <div class="topbar-actions">

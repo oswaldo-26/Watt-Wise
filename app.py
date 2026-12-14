@@ -641,6 +641,25 @@ def index():
         suggestions=suggestions, readings=readings, rates=rates, **chart_data)
 
 
+@app.get('/weather')
+def weather_page():
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        cooling_appliances = [
+            dict(row) for row in db.execute(
+                'SELECT name,wattage,hours_per_day,quantity FROM appliances '
+                'WHERE user_id=? AND category=? ORDER BY name COLLATE NOCASE',
+                (user_id, 'Cooling')
+            ).fetchall()
+        ]
+        rate = current_rate(db, user_id)
+    return render_template(
+        'weather.html',
+        cooling_appliances=cooling_appliances,
+        rate=rate,
+    )
+
+
 @app.route('/architecture')
 def architecture_page():
     return render_template('architecture.html')

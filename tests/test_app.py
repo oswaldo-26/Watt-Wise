@@ -80,6 +80,9 @@ def test_unauthenticated_routes_require_login(client):
     page = client.get('/reports')
     assert page.status_code == 302
     assert page.headers['Location'].startswith('/login?next=')
+    weather = client.get('/weather')
+    assert weather.status_code == 302
+    assert weather.headers['Location'].startswith('/login?next=')
     architecture = client.get('/architecture')
     assert architecture.status_code == 200
     assert b'How WattWise works' in architecture.data
@@ -342,6 +345,30 @@ def test_dashboard_loads(client):
     response = client.get('/')
     assert response.status_code == 200
     assert b'WattWise' in response.data
+    assert b'href="/weather"' in response.data
+    assert b'Weather & usage outlook' in response.data
+
+
+def test_weather_page_shows_cooling_estimates_and_forecast_ui(client):
+    with wattwise.db_conn() as db:
+        insert_appliances(db, [
+            ('Living room AC', 900, 6, 1, 'Cooling'),
+            ('Rice cooker', 700, 1, 1, 'Kitchen'),
+        ])
+    response = client.get('/weather')
+    assert response.status_code == 200
+    assert b'id="weatherPlannerButton"' in response.data
+    assert b'Get my 7-day forecast' in response.data
+    assert b'Approximate coordinates go directly to Open-Meteo' in response.data
+    assert b'Living room AC' in response.data
+    assert b'5.40 kWh/day' in response.data
+    assert b'About \xe2\x82\xb1' in response.data
+    assert b'Rice cooker' not in response.data
+    assert b'/static/weather-page.js' in response.data
+    weather_script = client.get('/static/weather-page.js')
+    assert weather_script.status_code == 200
+    assert b'navigator.geolocation.getCurrentPosition' in weather_script.data
+    assert b'forecast_days' in weather_script.data
 
 
 def test_header_navigation_shows_page_links_and_active_page(client):
@@ -351,7 +378,7 @@ def test_header_navigation_shows_page_links_and_active_page(client):
     assert b'<div class="sidebar-username">test-user</div>' in response.data
     assert b'class="sidebar-signout" type="submit">Sign out</button>' in response.data
     assert response.data.index(b'sidebar-username') < response.data.index(b'sidebar-signout')
-    for path in (b'href="/"', b'href="/appliances"', b'href="/readings"', b'href="/rates"', b'href="/reports"'):
+    for path in (b'href="/"', b'href="/appliances"', b'href="/readings"', b'href="/rates"', b'href="/reports"', b'href="/weather"'):
         assert path in response.data
     assert b'href="/architecture"' not in response.data
     assert b'aria-current="page">Electricity rates</a>' in response.data

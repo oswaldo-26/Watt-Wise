@@ -58,8 +58,12 @@ pytest -q
 - Searchable and sortable data tables
 - Live monthly-use preview when adding an appliance
 - Rule-based energy-saving suggestions based on the highest estimated daily users
+- Dedicated Weather & usage outlook page with an optional 7-day Open-Meteo forecast
+- Schedule-based daily energy and cost estimates for registered Cooling-category appliances, highlighted alongside warm forecast days
 - Appliance CSV export
 - Responsive mobile and desktop UI
+
+The weather planner requests browser location only after the user selects **Get my 7-day forecast**, rounds coordinates before sending them directly to Open-Meteo, and does not store location or change bill and meter calculations. Cooling-appliance estimates use saved appliance schedules, not predicted or measured future use; forecast days with a high of at least 30°C are marked as potentially warm. Open-Meteo's free API is intended for non-commercial use; see [its usage terms](https://open-meteo.com/en/pricing).
 
 ## RESTful API
 
