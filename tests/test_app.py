@@ -478,6 +478,27 @@ def test_reports_page_offers_pdf_and_csv_downloads(client):
     assert b'href="/export/report.pdf"' in page.data
 
 
+def test_reports_page_shows_daily_averages_and_annual_meter_totals(client):
+    with wattwise.db_conn() as db:
+        insert_readings(db, [
+            ('2024-12-30', 100),
+            ('2025-01-02', 110),
+            ('2025-01-12', 140),
+            ('2026-01-12', 180),
+        ])
+
+    page = client.get('/reports')
+    assert b'Average daily consumption by reading interval' in page.data
+    assert b'2025-01-02' in page.data
+    assert b'3.33' in page.data
+    assert b'2025-01-12' in page.data
+    assert b'3.00' in page.data
+    assert b'<td><b>2026</b></td>' in page.data
+    assert b'40.00 kWh' in page.data
+    assert b'<td><b>2025</b></td>' in page.data
+    assert b'40.00 kWh' in page.data
+
+
 def test_report_csv_contains_summary_breakdown_and_meter_intervals(client):
     client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'2','category':'Cooling'})
     with wattwise.db_conn() as db:

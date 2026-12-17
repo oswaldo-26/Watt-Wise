@@ -589,6 +589,27 @@ def appliance_usage_data(appliances):
     return usage
 
 
+def meter_usage_report_data(periods):
+    daily_report = []
+    annual_totals = {}
+    for period in periods:
+        daily_report.append({
+            **period,
+            'daily_kwh': round(period['kwh'] / period['days'], 2),
+        })
+        year = period['end'][:4]
+        annual = annual_totals.setdefault(year, {'year': year, 'kwh': 0, 'intervals': 0})
+        annual['kwh'] += period['kwh']
+        annual['intervals'] += 1
+
+    daily_report.reverse()
+    annual_report = [
+        {**annual, 'kwh': round(annual['kwh'], 2)}
+        for annual in sorted(annual_totals.values(), key=lambda item: item['year'], reverse=True)
+    ]
+    return daily_report, annual_report
+
+
 def monthly_chart_data(periods, appliance_usage):
     monthly = {}
     for period in periods:
@@ -1442,9 +1463,11 @@ def reports_page():
         ).fetchall()
     appliance_usage = appliance_usage_data(rows)
     max_appliance_kwh = max((item['monthly_kwh'] for item in appliance_usage), default=0)
+    daily_report, annual_report = meter_usage_report_data(periods)
     chart_data = monthly_chart_data(periods, appliance_usage)
     return render_template('reports.html', periods=periods, appliances=rows,
         appliance_usage=appliance_usage, max_appliance_kwh=max_appliance_kwh,
+        daily_report=daily_report, annual_report=annual_report,
         estimated_kwh=estimated_kwh, monthly_kwh=monthly_kwh, rate=rate, monthly_cost=monthly_cost, latest_period=latest_period,
         **chart_data)
 

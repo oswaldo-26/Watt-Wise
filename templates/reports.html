@@ -36,6 +36,63 @@
 <section class="panel report-panel">
   <div class="panel-head">
     <div>
+      <div class="eyebrow">DAILY METER REPORT</div>
+      <h2>Average daily consumption by reading interval</h2>
+      <p>Interval kWh divided by the days between readings; this is an average, not a measured total for each individual day.</p>
+    </div>
+  </div>
+  {% if daily_report %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>READING INTERVAL</th><th>DAYS</th><th>INTERVAL kWh</th><th>AVERAGE DAILY kWh</th></tr></thead>
+      <tbody>
+        {% for interval in daily_report %}
+        <tr>
+          <td>{{ interval.start }} – {{ interval.end }}</td>
+          <td class="number">{{ interval.days }}</td>
+          <td class="number">{{ '%.2f'|format(interval.kwh) }}</td>
+          <td class="number">{{ '%.2f'|format(interval.daily_kwh) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted empty-line">Record at least two meter readings to see daily averages.</p>
+  {% endif %}
+</section>
+
+<section class="panel report-panel">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">ANNUAL METER REPORT</div>
+      <h2>Recorded consumption by year</h2>
+      <p>Each meter interval is assigned to the year of its ending reading. The first and latest years may be partial.</p>
+    </div>
+  </div>
+  {% if annual_report %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>YEAR</th><th>METER INTERVALS</th><th>TOTAL CONSUMPTION</th></tr></thead>
+      <tbody>
+        {% for year in annual_report %}
+        <tr>
+          <td><b>{{ year.year }}</b></td>
+          <td class="number">{{ year.intervals }}</td>
+          <td class="number">{{ '{:,.2f}'.format(year.kwh) }} kWh</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted empty-line">Record at least two meter readings to see annual totals.</p>
+  {% endif %}
+</section>
+
+<section class="panel report-panel">
+  <div class="panel-head">
+    <div>
       <div class="eyebrow">MONTHLY TREND</div>
       <h2>Recorded electricity consumption</h2>
       <p>Monthly totals grouped by the date of the ending meter reading.</p>
