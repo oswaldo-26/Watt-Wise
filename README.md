@@ -104,6 +104,20 @@ python -m flask --app app set-password <username>
 
 The CLI commands are optional account-management alternatives; Flask initializes the SQLite schema automatically. Usernames are 3–32 letters, numbers, dots, underscores, or hyphens. Passwords must be 12–128 characters; Werkzeug stores a salted password hash, not the password. Login uses a signed session cookie with `HttpOnly` and `SameSite=Lax`; state-changing form and API requests require a CSRF token. Configure a stable, unpredictable `SECRET_KEY` in the environment. For HTTPS deployments, set `WATTWISE_COOKIE_SECURE=1`. Keep the app behind HTTPS and do not expose the Flask development server directly to the internet.
 
+## AI energy planner (Gemini)
+The **Energy planner** page is a chatbot that helps plan electricity use: saving plans, daily schedules, which appliance to cut first. It uses the Google Gemini API and answers from the signed-in account's appliances, meter intervals and rate.
+
+1. Create a free API key at [Google AI Studio](https://aistudio.google.com/apikey).
+2. Set it in the environment before starting the app (never commit it):
+   ```powershell
+   $env:GEMINI_API_KEY = "your-key-here"
+   python app.py
+   ```
+   On Render, add `GEMINI_API_KEY` under **Environment**.
+3. Optional: `GEMINI_MODEL` picks another model (default `gemini-3.5-flash-lite`, which answers in a few seconds). If the model is busy or slow, the app automatically retries with `gemini-3.1-flash-lite`.
+
+The key stays on the server; the browser calls `POST /api/assistant` (login and CSRF token required), and the server calls Gemini. Each account can ask 20 questions per 10 minutes. The username and password are never sent to Gemini. Without a key the page still loads and explains how to set it up.
+
 ## Important setup note
 The initial electricity rate is **₱13.2655/kWh as a sample value only**. Replace it with the rate applicable to your household bill under **Electricity rates**. The bill estimate is a simplified estimate and excludes fixed charges, taxes, adjustments, discounts and other provider-specific bill items.
 

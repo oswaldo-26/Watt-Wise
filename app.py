@@ -3,8 +3,10 @@ from pathlib import Path
 from datetime import date, datetime
 import click, math, re, secrets
 import sqlite3, csv, io, os
+import json, time, urllib.request, urllib.error
+from collections import defaultdict, deque
 from contextlib import contextmanager
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -668,6 +670,184 @@ def weather_page():
         cooling_appliances=cooling_appliances,
         rate=rate,
     )
+
+
+# ---------------------------------------------------------------------------
+# Energy planner: an AI assistant powered by the Google Gemini API.
+# The API key stays on the server (GEMINI_API_KEY); the browser never sees it.
+# ---------------------------------------------------------------------------
+GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
+# Flash-Lite answers in a few seconds; the bigger Flash models can take over a minute on the free tier.
+GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite'
+# Tried in order when the chosen model is overloaded, rate-limited or too slow.
+GEMINI_FALLBACK_MODELS = ('gemini-3.1-flash-lite',)
+GEMINI_TIMEOUT = 25               # seconds to wait for one model before trying the next
+ASSISTANT_MAX_MESSAGE = 1000      # characters per question
+ASSISTANT_MAX_HISTORY = 10        # earlier messages sent back for context
+ASSISTANT_RATE_LIMIT = (20, 600)  # at most 20 questions per 10 minutes per account
+_assistant_requests = defaultdict(deque)
+
+ASSISTANT_INSTRUCTIONS = """You are the WattWise Energy Planner, a friendly assistant inside a household electricity tracker used in the Philippines.
+Help the household plan and reduce their electricity use and bill.
+- Base every answer on the HOUSEHOLD DATA below. Do not invent appliances, readings or rates that are not listed; if data is missing, say what to add in WattWise (Appliances, Meter readings or Electricity rates).
+- WattWise only stores appliances, meter readings and electricity rates. For anything else (household size, budget, schedule), ask the user in the chat; never tell them to add it in WattWise.
+- Money is in Philippine pesos (PHP / ₱). Show short calculations, e.g. 0.9 kW x 1 h x 30 days x rate.
+- Prefer practical, actionable plans: daily schedules, which appliances to cut first, budget targets, step-by-step lists.
+- All figures are estimates. They exclude taxes, fixed charges and other bill items; never promise exact savings.
+- If a question is not about household electricity or energy use, politely steer back to energy planning.
+- Keep answers concise: short paragraphs or bullet lists, about 200 words unless the user asks for a detailed plan."""
+
+
+class AssistantError(Exception):
+    def __init__(self, message, status=502, retryable=False):
+        super().__init__(message)
+        self.status = status
+        self.retryable = retryable  # True when another model may still answer
+
+
+def gemini_settings():
+    api_key = os.environ.get('GEMINI_API_KEY', '').strip()
+    model = os.environ.get('GEMINI_MODEL', '').strip() or GEMINI_DEFAULT_MODEL
+    return api_key, model
+
+
+def assistant_household_context(db, user_id):
+    """A plain-text summary of the account's data for the assistant. No username or password."""
+    appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions = dashboard_data(db, user_id)
+    daily_cost = monthly_cost / DAYS_PER_MONTH
+    lines = [
+        f'Today: {date.today().isoformat()}',
+        f'Electricity rate: PHP {rate:.4f} per kWh',
+        f"Estimated monthly usage: {monthly_kwh:.2f} kWh ({'30-day equivalent from the latest meter interval' if latest_period else 'appliance-based estimate'})",
+        f'Estimated bill: PHP {monthly_cost:,.2f} per month (about PHP {daily_cost:,.2f} per day, PHP {daily_cost * DAYS_PER_YEAR:,.2f} per year)',
+        f'Appliance-based estimate: {estimated_kwh:.2f} kWh per month',
+        '',
+        'Appliances (name | category | watts | hours per day | quantity | kWh per day | kWh per month | PHP per month):',
+    ]
+    usage = appliance_usage_data(appliances)
+    if usage:
+        for item in usage:
+            lines.append(
+                f"- {item['name']} | {item['category']} | {item['wattage']:.1f} W | {item['hours_per_day']:.2f} h | "
+                f"{item['quantity']} | {item['daily_kwh']:.2f} | {item['monthly_kwh']:.2f} | {item['monthly_kwh'] * rate:,.2f}"
+            )
+    else:
+        lines.append('- none registered yet')
+    lines += ['', 'Recent meter intervals (start to end | days | kWh):']
+    if periods:
+        lines += [f"- {p['start']} to {p['end']} | {p['days']} | {p['kwh']:.2f}" for p in periods[-6:]]
+    else:
+        lines.append('- fewer than two meter readings recorded')
+    return '\n'.join(lines)
+
+
+def ask_gemini(api_key, model, system_text, contents):
+    """Send one request to Gemini's generateContent endpoint and return the reply text."""
+    body = json.dumps({
+        'systemInstruction': {'parts': [{'text': system_text}]},
+        'contents': contents,
+        'generationConfig': {
+            'temperature': 0.4,
+            'maxOutputTokens': 2048,
+            # Low thinking keeps answers fast; the household data already gives the model what it needs.
+            'thinkingConfig': {'thinkingLevel': 'low'},
+        },
+    }).encode('utf-8')
+    req = urllib.request.Request(
+        GEMINI_API_URL.format(model=quote(model, safe='-._')),
+        data=body,
+        headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=GEMINI_TIMEOUT) as response:
+            data = json.load(response)
+    except urllib.error.HTTPError as exc:
+        app.logger.warning('Gemini API (%s) returned HTTP %s: %s', model, exc.code, exc.read(500).decode('utf-8', 'replace'))
+        if exc.code in (429, 500, 503, 504):
+            raise AssistantError('Gemini is busy right now. Please try again in a minute.', 503, retryable=True)
+        if exc.code == 404:
+            raise AssistantError('The Gemini model is not available. Set GEMINI_MODEL to a current model.', 502, retryable=True)
+        raise AssistantError('The energy planner could not answer right now. Please try again later.')
+    except TimeoutError as exc:
+        app.logger.warning('Gemini API (%s) timed out: %s', model, exc)
+        raise AssistantError('Gemini is taking too long to answer. Please try again in a minute.', 504, retryable=True)
+    except (urllib.error.URLError, ValueError) as exc:
+        app.logger.warning('Gemini API (%s) request failed: %s', model, exc)
+        if isinstance(getattr(exc, 'reason', None), TimeoutError):
+            raise AssistantError('Gemini is taking too long to answer. Please try again in a minute.', 504, retryable=True)
+        raise AssistantError('The energy planner could not be reached. Check the internet connection and try again.')
+    parts = ((data.get('candidates') or [{}])[0].get('content') or {}).get('parts') or []
+    text = ''.join(part.get('text', '') for part in parts if not part.get('thought')).strip()
+    if not text:
+        raise AssistantError('The energy planner did not return an answer. Try asking in a different way.')
+    return text
+
+
+def ask_with_fallback(api_key, model, system_text, contents):
+    """Ask the chosen model; if it is busy or too slow, try the fallback models in order."""
+    models = [model] + [m for m in GEMINI_FALLBACK_MODELS if m != model]
+    for index, name in enumerate(models):
+        try:
+            return ask_gemini(api_key, name, system_text, contents)
+        except AssistantError as exc:
+            if not exc.retryable or index == len(models) - 1:
+                raise
+            app.logger.info('Gemini model %s unavailable, trying %s', name, models[index + 1])
+
+
+def assistant_rate_limited(user_id):
+    limit, window = app.config.get('ASSISTANT_RATE_LIMIT', ASSISTANT_RATE_LIMIT)
+    now = time.monotonic()
+    recent = _assistant_requests[user_id]
+    while recent and now - recent[0] > window:
+        recent.popleft()
+    if len(recent) >= limit:
+        return True
+    recent.append(now)
+    return False
+
+
+@app.get('/assistant')
+def assistant_page():
+    api_key, _ = gemini_settings()
+    return render_template('assistant.html', assistant_enabled=bool(api_key), max_message=ASSISTANT_MAX_MESSAGE)
+
+
+@app.post('/api/assistant')
+def api_assistant():
+    payload, error = api_object()
+    if error:
+        return error
+    message = payload.get('message')
+    if not isinstance(message, str) or not message.strip():
+        return api_error('Please type a question.', 400)
+    message = message.strip()
+    if len(message) > ASSISTANT_MAX_MESSAGE:
+        return api_error(f'Questions must be {ASSISTANT_MAX_MESSAGE} characters or fewer.', 400)
+    history = payload.get('history', [])
+    if not isinstance(history, list):
+        return api_error('History must be a list.', 400)
+    contents = []
+    for turn in history[-ASSISTANT_MAX_HISTORY:]:
+        if not isinstance(turn, dict) or turn.get('role') not in ('user', 'model') or not isinstance(turn.get('text'), str):
+            return api_error('Each history entry needs a role (user or model) and text.', 400)
+        contents.append({'role': turn['role'], 'parts': [{'text': turn['text'][:4000]}]})
+    contents.append({'role': 'user', 'parts': [{'text': message}]})
+
+    api_key, model = gemini_settings()
+    if not api_key:
+        return api_error('The energy planner is not set up yet. Add GEMINI_API_KEY to the server environment.', 503)
+    user_id = g.current_user['id']
+    if assistant_rate_limited(user_id):
+        return api_error('You have asked a lot of questions in a short time. Please wait a few minutes.', 429)
+    with db_conn() as db:
+        context = assistant_household_context(db, user_id)
+    try:
+        reply = ask_with_fallback(api_key, model, f'{ASSISTANT_INSTRUCTIONS}\n\nHOUSEHOLD DATA\n{context}', contents)
+    except AssistantError as exc:
+        return api_error(str(exc), exc.status)
+    return jsonify(reply=reply)
 
 
 @app.route('/architecture')
