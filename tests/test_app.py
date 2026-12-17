@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import re
 import secrets
@@ -454,6 +456,50 @@ def test_daily_and_annual_usage_are_shown_with_monthly_estimates(client):
     dashboard = client.get('/')
     assert 'Daily ≈ 1.20 kWh'.encode() in dashboard.data
     assert 'Annual ≈ 438.00 kWh'.encode() in dashboard.data
+
+
+def test_reports_page_offers_pdf_and_csv_downloads(client):
+    page = client.get('/reports')
+    assert b'href="/export/report.csv"' in page.data
+    assert b'href="/export/report.pdf"' in page.data
+
+
+def test_report_csv_contains_summary_breakdown_and_meter_intervals(client):
+    client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'2','category':'Cooling'})
+    with wattwise.db_conn() as db:
+        insert_readings(db, [('2026-11-01', 1000), ('2026-11-26', 1150)])
+    response = client.get('/export/report.csv')
+    assert response.status_code == 200
+    assert response.mimetype == 'text/csv'
+    assert 'attachment' in response.headers['Content-Disposition']
+    assert 'wattwise-report-' in response.headers['Content-Disposition']
+    rows = list(csv.reader(io.StringIO(response.data.decode('utf-8-sig'))))
+    assert ['Account', 'test-user'] in rows
+    assert ['Appliance estimate - annual (kWh)', '438.00'] in rows
+    header = rows.index(['Appliance', 'Category', 'Wattage (W)', 'Hours per day', 'Quantity',
+                         'Daily kWh', 'Monthly kWh', 'Annual kWh', 'Monthly cost (PHP)'])
+    assert rows[header + 1][:8] == ['Electric fan', 'Cooling', '75.0', '8.00', '2', '1.20', '36.00', '438.00']
+    assert rows[header + 2][0] == 'Total'
+    assert ['2026-11-01', '2026-11-26', '25', '150.00'] in rows
+
+
+def test_report_pdf_downloads_a_pdf_document(client):
+    client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'2','category':'Cooling'})
+    response = client.get('/export/report.pdf')
+    assert response.status_code == 200
+    assert response.mimetype == 'application/pdf'
+    assert 'attachment' in response.headers['Content-Disposition']
+    assert response.data.startswith(b'%PDF')
+    assert response.data.count(b'/Type /Page\n') + response.data.count(b'/Type /Page ') >= 2
+
+
+def test_report_exports_only_include_the_signed_in_account(client):
+    with wattwise.db_conn() as db:
+        insert_appliances(db, [('Owner fan', 75, 8, 1, 'Cooling')])
+        other_id = wattwise.create_account(db, 'other-user', generate_password_hash('other-password-123'))
+    with client.session_transaction() as session:
+        session['user_id'] = other_id
+    assert b'Owner fan' not in client.get('/export/report.csv').data
 
 
 def test_appliance_delete_respects_cancelled_confirmation(client):
