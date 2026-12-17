@@ -1237,6 +1237,211 @@ def export_appliances():
     return send_file(io.BytesIO(output.getvalue().encode('utf-8-sig')), mimetype='text/csv', as_attachment=True, download_name='wattwise-appliances.csv')
 
 
+REPORT_DISCLAIMER = (
+    'Estimates exclude taxes, fixed charges, adjustments, discounts and other line items '
+    'that may appear on an actual utility bill. Monthly figures use a 30-day month and '
+    'annual figures a 365-day year.'
+)
+
+
+def report_export_data(user_id):
+    """Everything the Reports page shows, gathered once for the CSV and PDF downloads."""
+    with db_conn() as db:
+        appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions = dashboard_data(db, user_id)
+        username = db.execute('SELECT username FROM users WHERE id=?', (user_id,)).fetchone()['username']
+    appliance_usage = appliance_usage_data(appliances)
+    for item in appliance_usage:
+        item['monthly_cost'] = round(item['monthly_kwh'] * rate, 2)
+    monthly_totals = {}
+    for period in periods:
+        key = period['end'][:7]
+        monthly_totals[key] = round(monthly_totals.get(key, 0) + period['kwh'], 2)
+    estimated_daily_kwh = estimated_kwh / DAYS_PER_MONTH
+    daily_cost = monthly_cost / DAYS_PER_MONTH
+    return {
+        'generated': datetime.now().strftime('%Y-%m-%d %H:%M'),
+        'username': username,
+        'rate': rate,
+        'bill_basis': '30-day equivalent from latest meter interval' if latest_period else 'Appliance-based estimate',
+        'monthly_kwh': monthly_kwh,
+        'monthly_cost': monthly_cost,
+        'daily_cost': daily_cost,
+        'annual_cost': daily_cost * DAYS_PER_YEAR,
+        'estimated_daily_kwh': estimated_daily_kwh,
+        'estimated_kwh': estimated_kwh,
+        'estimated_annual_kwh': estimated_daily_kwh * DAYS_PER_YEAR,
+        'appliance_usage': appliance_usage,
+        'periods': periods,
+        'monthly_totals': [(key, monthly_totals[key]) for key in sorted(monthly_totals)],
+    }
+
+
+def report_filename(extension):
+    return f'wattwise-report-{date.today().isoformat()}.{extension}'
+
+
+@app.route('/export/report.csv')
+def export_report_csv():
+    data = report_export_data(g.current_user['id'])
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(['WattWise electricity report'])
+    writer.writerow(['Generated', data['generated']])
+    writer.writerow(['Account', data['username']])
+    writer.writerow([])
+    writer.writerow(['SUMMARY'])
+    writer.writerow(['Electricity rate (PHP/kWh)', f"{data['rate']:.4f}"])
+    writer.writerow(['Estimated monthly usage (kWh)', f"{data['monthly_kwh']:.2f}", data['bill_basis']])
+    writer.writerow(['Estimated bill - daily (PHP)', f"{data['daily_cost']:.2f}"])
+    writer.writerow(['Estimated bill - monthly (PHP)', f"{data['monthly_cost']:.2f}"])
+    writer.writerow(['Estimated bill - annual (PHP)', f"{data['annual_cost']:.2f}"])
+    writer.writerow(['Appliance estimate - daily (kWh)', f"{data['estimated_daily_kwh']:.2f}"])
+    writer.writerow(['Appliance estimate - monthly (kWh)', f"{data['estimated_kwh']:.2f}"])
+    writer.writerow(['Appliance estimate - annual (kWh)', f"{data['estimated_annual_kwh']:.2f}"])
+    writer.writerow([])
+    writer.writerow(['APPLIANCE BREAKDOWN'])
+    writer.writerow(['Appliance', 'Category', 'Wattage (W)', 'Hours per day', 'Quantity',
+                     'Daily kWh', 'Monthly kWh', 'Annual kWh', 'Monthly cost (PHP)'])
+    for item in data['appliance_usage']:
+        writer.writerow([item['name'], item['category'], f"{item['wattage']:.1f}", f"{item['hours_per_day']:.2f}",
+                         item['quantity'], f"{item['daily_kwh']:.2f}", f"{item['monthly_kwh']:.2f}",
+                         f"{item['annual_kwh']:.2f}", f"{item['monthly_cost']:.2f}"])
+    if data['appliance_usage']:
+        writer.writerow(['Total', '', '', '', '', f"{data['estimated_daily_kwh']:.2f}", f"{data['estimated_kwh']:.2f}",
+                         f"{data['estimated_annual_kwh']:.2f}", f"{data['estimated_kwh'] * data['rate']:.2f}"])
+    writer.writerow([])
+    writer.writerow(['METER INTERVALS'])
+    writer.writerow(['Start date', 'End date', 'Days', 'Consumption (kWh)'])
+    for period in data['periods']:
+        writer.writerow([period['start'], period['end'], period['days'], f"{period['kwh']:.2f}"])
+    writer.writerow([])
+    writer.writerow(['Note', REPORT_DISCLAIMER])
+    return send_file(io.BytesIO(output.getvalue().encode('utf-8-sig')), mimetype='text/csv',
+                     as_attachment=True, download_name=report_filename('csv'))
+
+
+def _pdf_table(ax, header, rows, col_widths, number_columns, total_row=None):
+    """Draw a styled table that fills the given axes."""
+    ax.axis('off')
+    cell_text = [list(row) for row in rows] + ([list(total_row)] if total_row else [])
+    if not cell_text:
+        ax.text(0, 0.95, 'No records yet.', fontsize=9, color='#758397', va='top', transform=ax.transAxes)
+        return
+    table = ax.table(cellText=cell_text, colLabels=header, colWidths=col_widths, loc='upper left', cellLoc='left')
+    table.auto_set_font_size(False)
+    table.set_fontsize(8)
+    table.scale(1, 1.45)
+    last_row = len(cell_text)
+    for (row, col), cell in table.get_celld().items():
+        cell.set_edgecolor('#dfe7d4')
+        if col in number_columns:
+            cell.get_text().set_horizontalalignment('right')
+        if row == 0:
+            cell.set_facecolor('#4f7d32')
+            cell.get_text().set_color('#ffffff')
+            cell.get_text().set_fontweight('bold')
+        elif total_row and row == last_row:
+            cell.set_facecolor('#edf4df')
+            cell.get_text().set_fontweight('bold')
+        elif row % 2 == 0:
+            cell.set_facecolor('#f7faf2')
+
+
+@app.route('/export/report.pdf')
+def export_report_pdf():
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    data = report_export_data(g.current_user['id'])
+    page_size = (8.27, 11.69)  # A4 portrait, in inches
+    green, ink, muted = '#2f5d1d', '#182536', '#758397'
+    rows_per_page = 24
+    appliance_rows = [
+        (item['name'][:28], item['category'][:16], f"{item['wattage']:.1f}", f"{item['hours_per_day']:.2f}",
+         str(item['quantity']), f"{item['daily_kwh']:.2f}", f"{item['monthly_kwh']:.2f}", f"{item['annual_kwh']:,.2f}")
+        for item in data['appliance_usage']
+    ]
+    appliance_total = ('Total', '', '', '', '', f"{data['estimated_daily_kwh']:.2f}",
+                       f"{data['estimated_kwh']:.2f}", f"{data['estimated_annual_kwh']:,.2f}") if appliance_rows else None
+    chunks = [appliance_rows[i:i + rows_per_page] for i in range(0, len(appliance_rows), rows_per_page)] or [[]]
+    pages = len(chunks) + 1
+
+    def page_frame(fig, page_number):
+        fig.text(0.07, 0.955, 'WattWise electricity report', fontsize=17, fontweight='bold', color=green)
+        fig.text(0.07, 0.935, f"Account: {data['username']}   ·   Generated: {data['generated']}", fontsize=8.5, color=muted)
+        fig.add_artist(plt.Line2D([0.07, 0.93], [0.925, 0.925], color='#4f7d32', linewidth=1.5))
+        fig.text(0.07, 0.03, REPORT_DISCLAIMER, fontsize=6.5, color=muted, wrap=True)
+        fig.text(0.93, 0.015, f'Page {page_number} of {pages}', fontsize=7, color=muted, ha='right')
+
+    output = io.BytesIO()
+    with PdfPages(output) as pdf:
+        for index, chunk in enumerate(chunks):
+            fig = plt.figure(figsize=page_size)
+            page_frame(fig, index + 1)
+            top = 0.89
+            if index == 0:
+                summary = [
+                    ('ESTIMATED BILL', f"PHP {data['monthly_cost']:,.2f} / month",
+                     f"Daily ≈ PHP {data['daily_cost']:,.2f}   ·   Annual ≈ PHP {data['annual_cost']:,.2f}"),
+                    ('MONTHLY USAGE', f"{data['monthly_kwh']:,.2f} kWh", data['bill_basis']),
+                    ('APPLIANCE ESTIMATE', f"{data['estimated_kwh']:,.2f} kWh / month",
+                     f"Daily ≈ {data['estimated_daily_kwh']:,.2f} kWh   ·   Annual ≈ {data['estimated_annual_kwh']:,.2f} kWh"),
+                    ('ELECTRICITY RATE', f"PHP {data['rate']:.4f} / kWh", 'Editable in electricity rates'),
+                ]
+                for i, (label, value, foot) in enumerate(summary):
+                    x = 0.07 + (i % 2) * 0.44
+                    y = top - (i // 2) * 0.085
+                    fig.add_artist(plt.Rectangle((x, y - 0.07), 0.42, 0.075, transform=fig.transFigure,
+                                                 facecolor='#f3f8ec', edgecolor='#dce7ce', linewidth=0.8))
+                    fig.text(x + 0.015, y - 0.017, label, fontsize=7, fontweight='bold', color='#617653')
+                    fig.text(x + 0.015, y - 0.041, value, fontsize=12, fontweight='bold', color=ink)
+                    fig.text(x + 0.015, y - 0.06, foot, fontsize=6.8, color=muted)
+                top -= 0.2
+            fig.text(0.07, top, 'Appliance breakdown' + (' (continued)' if index else ''), fontsize=12, fontweight='bold', color=ink)
+            table_ax = fig.add_axes([0.07, 0.08, 0.86, top - 0.095])
+            _pdf_table(table_ax,
+                       ['Appliance', 'Category', 'Watts', 'Hrs/day', 'Qty', 'Daily kWh', 'Monthly kWh', 'Annual kWh'],
+                       chunk, [0.24, 0.15, 0.08, 0.09, 0.06, 0.12, 0.13, 0.13], {2, 3, 4, 5, 6, 7},
+                       total_row=appliance_total if index == len(chunks) - 1 else None)
+            pdf.savefig(fig)
+            plt.close(fig)
+
+        # Last page: recorded monthly consumption and meter intervals.
+        fig = plt.figure(figsize=page_size)
+        page_frame(fig, pages)
+        fig.text(0.07, 0.89, 'Recorded monthly consumption', fontsize=12, fontweight='bold', color=ink)
+        chart_ax = fig.add_axes([0.1, 0.62, 0.83, 0.24])
+        months = data['monthly_totals'][-12:]
+        if months:
+            values = [value for _, value in months]
+            colors = ['#dfeacb'] * len(values)
+            colors[-1] = '#4f7d32'
+            bars = chart_ax.bar(range(len(values)), values, color=colors, width=0.62, zorder=3)
+            chart_ax.bar_label(bars, fmt='%.1f', padding=3, fontsize=7, color='#43563a', fontweight='bold')
+            chart_ax.set_xticks(range(len(values)))
+            chart_ax.set_xticklabels([date.fromisoformat(f'{key}-01').strftime('%b %y') for key, _ in months], fontsize=7)
+            chart_ax.set_ylim(0, max(values) * 1.2 if max(values) else 1)
+            chart_ax.set_ylabel('kWh', fontsize=8, color='#617653')
+        else:
+            chart_ax.text(.5, .5, 'Add two or more meter readings to see a trend', ha='center', va='center',
+                          color=muted, fontsize=9, transform=chart_ax.transAxes)
+            chart_ax.set_xticks([]); chart_ax.set_yticks([])
+        chart_ax.spines[['top', 'right', 'left']].set_visible(False)
+        chart_ax.spines['bottom'].set_color('#dfe7d4')
+        chart_ax.tick_params(length=0, labelsize=7, colors='#617653')
+        chart_ax.grid(axis='y', color='#e9eee1', linewidth=.8, zorder=0)
+        fig.text(0.07, 0.56, 'Meter intervals', fontsize=12, fontweight='bold', color=ink)
+        interval_rows = [(p['start'], p['end'], str(p['days']), f"{p['kwh']:.2f}") for p in data['periods'][-20:]]
+        _pdf_table(fig.add_axes([0.07, 0.08, 0.6, 0.465]), ['Start date', 'End date', 'Days', 'kWh'],
+                   interval_rows, [0.3, 0.3, 0.15, 0.25], {2, 3})
+        pdf.savefig(fig)
+        plt.close(fig)
+    output.seek(0)
+    return send_file(output, mimetype='application/pdf', as_attachment=True, download_name=report_filename('pdf'))
+
+
 @app.route('/health')
 def health(): return jsonify(status='ok')
 

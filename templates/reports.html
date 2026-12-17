@@ -7,7 +7,10 @@
     <h1>Your electricity, explained.</h1>
     <p>Review consumption records and appliance-based estimates in one place.</p>
   </div>
-  <a class="btn btn-secondary" href="{{ url_for('export_appliances') }}">↓ Export appliance CSV</a>
+  <div class="welcome-actions report-export-actions">
+    <a class="btn btn-secondary" href="{{ url_for('export_report_csv') }}" download>↓ Download CSV</a>
+    <a class="btn btn-primary" href="{{ url_for('export_report_pdf') }}" download>↓ Download PDF</a>
+  </div>
 </div>
 
 <div class="stats-grid three-stats">
