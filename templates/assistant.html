@@ -1,0 +1,146 @@
+{% extends 'base.html' %}
+{% block title %}Energy planner{% endblock %}
+{% block page_heading %}Energy planner{% endblock %}
+{% block content %}
+<div class="welcome-row">
+  <div>
+    <h1>Plan your energy use with AI.</h1>
+    <p>Ask about your household's electricity. The planner reads your appliances, meter readings and rate, then suggests a plan.</p>
+  </div>
+</div>
+
+<section class="panel assistant-panel">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">AI ENERGY PLANNER · GEMINI</div>
+      <h2>Ask the planner</h2>
+    </div>
+    <button class="btn btn-secondary" type="button" id="assistantReset">New conversation</button>
+  </div>
+
+  {% if not assistant_enabled %}
+  <div class="flash error assistant-setup" role="status">
+    <span>The energy planner is not set up yet. Add a <code>GEMINI_API_KEY</code> to the server environment, then restart the app.</span>
+  </div>
+  {% endif %}
+
+  <div class="assistant-log" id="assistantLog" role="log" aria-live="polite" aria-label="Conversation with the energy planner">
+    <div class="assistant-message model assistant-welcome">
+      <p>Hi! I'm your WattWise energy planner. I can see your appliances, meter readings and electricity rate.</p>
+      <p>Pick a question below or type your own.</p>
+    </div>
+  </div>
+
+  <div class="assistant-suggestions" id="assistantSuggestions">
+    <button class="assistant-chip" type="button">Make a plan to cut my bill by 10% next month</button>
+    <button class="assistant-chip" type="button">Which appliance should I reduce first, and how much would I save?</button>
+    <button class="assistant-chip" type="button">Create a daily usage schedule for my appliances</button>
+    <button class="assistant-chip" type="button">Is my usage normal for a household like mine?</button>
+  </div>
+
+  <form class="assistant-form" id="assistantForm">
+    <label class="sr-only" for="assistantInput">Your question</label>
+    <textarea id="assistantInput" name="message" rows="2" maxlength="{{ max_message }}" placeholder="Ask about your usage, bill or a saving plan…" {{ 'disabled' if not assistant_enabled else '' }} required></textarea>
+    <button class="btn btn-primary" type="submit" id="assistantSend" {{ 'disabled' if not assistant_enabled else '' }}>Send</button>
+  </form>
+  <p class="assistant-note">To answer, your appliance list, usage, meter intervals and rate are sent to Google Gemini. Your username and password are not. Answers are AI-generated estimates and can be wrong.</p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  (()=>{
+    const enabled={{ 'true' if assistant_enabled else 'false' }};
+    const log=document.getElementById('assistantLog');
+    const form=document.getElementById('assistantForm');
+    const input=document.getElementById('assistantInput');
+    const send=document.getElementById('assistantSend');
+    const csrfToken=document.querySelector('meta[name="csrf-token"]').content;
+    let history=[];
+    let busy=false;
+
+    // Add **bold** text without using innerHTML, so replies can never inject markup.
+    function appendInline(parent,text){
+      text.split(/(\*\*[^*]+\*\*)/g).forEach(piece=>{
+        if(!piece)return;
+        if(piece.startsWith('**')&&piece.endsWith('**')){
+          const strong=document.createElement('strong');
+          strong.textContent=piece.slice(2,-2);
+          parent.append(strong);
+        }else{
+          parent.append(document.createTextNode(piece));
+        }
+      });
+    }
+    // Render a small, safe subset of Markdown: paragraphs, headings, bullet and numbered lists, bold.
+    function renderReply(container,text){
+      let list=null;
+      text.split('\n').forEach(rawLine=>{
+        const line=rawLine.trim();
+        const bullet=line.match(/^[-*•]\s+(.*)$/);
+        const numbered=line.match(/^\d+[.)]\s+(.*)$/);
+        if(bullet||numbered){
+          const type=bullet?'UL':'OL';
+          if(!list||list.tagName!==type){list=document.createElement(type);container.append(list)}
+          const item=document.createElement('li');
+          appendInline(item,(bullet||numbered)[1]);
+          list.append(item);
+          return;
+        }
+        list=null;
+        if(!line)return;
+        const heading=line.match(/^#{1,4}\s+(.*)$/);
+        const paragraph=document.createElement('p');
+        if(heading){const strong=document.createElement('strong');appendInline(strong,heading[1]);paragraph.append(strong)}
+        else appendInline(paragraph,line);
+        container.append(paragraph);
+      });
+    }
+    function addMessage(role,text){
+      const bubble=document.createElement('div');
+      bubble.className=`assistant-message ${role}`;
+      if(role==='model')renderReply(bubble,text);
+      else bubble.textContent=text;
+      log.append(bubble);
+      log.scrollTop=log.scrollHeight;
+      return bubble;
+    }
+    async function ask(question){
+      if(busy||!enabled)return;
+      question=question.trim();
+      if(!question)return;
+      busy=true;send.disabled=true;
+      addMessage('user',question);
+      input.value='';
+      const pending=addMessage('pending','Thinking…');
+      try{
+        const response=await fetch('{{ url_for("api_assistant") }}',{
+          method:'POST',
+          headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken},
+          body:JSON.stringify({message:question,history})
+        });
+        const result=await response.json().catch(()=>({}));
+        pending.remove();
+        if(!response.ok)throw new Error(result.error||'The energy planner could not answer. Please try again.');
+        addMessage('model',result.reply);
+        history.push({role:'user',text:question},{role:'model',text:result.reply});
+        history=history.slice(-10);
+      }catch(error){
+        pending.remove();
+        addMessage('error',error instanceof Error?error.message:'Something went wrong. Please try again.');
+      }finally{
+        busy=false;send.disabled=false;input.focus();
+      }
+    }
+    form.addEventListener('submit',event=>{event.preventDefault();ask(input.value)});
+    input.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();ask(input.value)}
+    });
+    document.querySelectorAll('.assistant-chip').forEach(chip=>chip.addEventListener('click',()=>ask(chip.textContent)));
+    document.getElementById('assistantReset').addEventListener('click',()=>{
+      history=[];
+      log.querySelectorAll('.assistant-message:not(.assistant-welcome)').forEach(message=>message.remove());
+      input.focus();
+    });
+  })();
+</script>
+{% endblock %}
