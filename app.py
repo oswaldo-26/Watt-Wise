@@ -1628,10 +1628,13 @@ def health(): return jsonify(status='ok')
 
 @app.context_processor
 def inject_globals():
+    api_key, _ = gemini_settings()
     return {
         'today': date.today().isoformat(),
         'current_year': date.today().year,
         'csrf_token': csrf_token,
+        'assistant_enabled': bool(api_key),
+        'assistant_max_message': ASSISTANT_MAX_MESSAGE,
         'DAYS_PER_MONTH': DAYS_PER_MONTH,
         'DAYS_PER_YEAR': DAYS_PER_YEAR,
     }

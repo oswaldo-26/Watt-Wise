@@ -1036,3 +1036,44 @@ body.navigation-open{overflow:hidden}
 .assistant-form textarea{flex:1;resize:vertical;min-height:48px;padding:12px 14px;border:1px solid #d6e0ca;border-radius:12px;font:inherit;font-size:14px}
 .assistant-note{margin:0;font-size:12px;color:#758397}
 @media(max-width:600px){.assistant-message{max-width:94%}.assistant-form{flex-direction:column;align-items:stretch}}
+
+/* Floating WattWise assistant */
+.assistant-widget{position:fixed;right:24px;bottom:22px;z-index:40}
+.assistant-launcher{display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 18px 8px 9px;border:0;border-radius:999px;background:#4f7d32;color:#fff;box-shadow:0 10px 28px rgba(47,59,36,.26);font:700 14px Manrope,sans-serif;cursor:pointer;transition:transform .2s,box-shadow .2s,padding .4s ease,gap .4s ease}
+.assistant-launcher:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(47,59,36,.3)}
+.assistant-launcher:focus-visible,.assistant-widget button:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.assistant-robot-icon{width:42px;height:42px;padding:5px;border-radius:50%;background:#fffaf0;color:#4f7d32}
+.assistant-launcher-label{max-width:180px;overflow:hidden;white-space:nowrap;transition:max-width .4s ease,opacity .25s ease}
+.assistant-launcher.is-compact{gap:0;padding:8px}
+.assistant-launcher.is-compact .assistant-launcher-label{max-width:0;opacity:0}
+.assistant-widget-panel{position:absolute;right:0;bottom:76px;display:flex;flex-direction:column;width:min(380px,calc(100vw - 32px));height:min(540px,calc(100dvh - 112px));min-height:320px;overflow:hidden;border:1px solid #e3ebd8;border-radius:18px;background:#fff;box-shadow:0 18px 54px rgba(38,53,31,.24)}
+.assistant-widget-panel[hidden]{display:none}
+.assistant-widget-header{display:flex;align-items:center;gap:10px;padding:14px 14px;background:#4f7d32;color:#fff}
+.assistant-widget-avatar{display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border-radius:50%;background:#fffaf0;color:#4f7d32}
+.assistant-widget-avatar svg{width:31px;height:31px}
+.assistant-widget-heading{display:grid;gap:2px;min-width:0;flex:1}
+.assistant-widget-heading strong{font:700 14px Manrope}
+.assistant-widget-heading small{font-size:9px;letter-spacing:1px;color:#e3edcc}
+.assistant-widget-reset,.assistant-widget-close{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.14);color:#fff;font-size:21px;cursor:pointer}
+.assistant-widget-reset{font-size:20px}
+.assistant-widget-close{font-size:26px}
+.assistant-widget-setup{margin:12px 12px 0;padding:10px;border-radius:8px;background:#fff0ee;color:#a44840;font-size:11px;line-height:1.5}
+.assistant-widget-log{display:flex;flex:1;flex-direction:column;gap:10px;min-height:0;overflow-y:auto;padding:14px;background:#fbfdf8}
+.assistant-widget-message{max-width:88%;padding:10px 12px;border-radius:13px;font-size:13px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
+.assistant-widget-message.model{align-self:flex-start;border:1px solid #e3ebd8;background:#fff;color:#1f2b1a}
+.assistant-widget-message.user{align-self:flex-end;background:#4f7d32;color:#fff}
+.assistant-widget-message.pending{align-self:flex-start;border:1px dashed #cfdcbf;background:#fff;color:#758397;font-style:italic}
+.assistant-widget-message.error{align-self:flex-start;border:1px solid #f5d0c8;background:#fff4f1;color:#a3301b}
+.assistant-widget-form{display:flex;align-items:flex-end;gap:9px;padding:12px;border-top:1px solid #e8ebdd;background:#fff}
+.assistant-widget-form textarea{flex:1;min-width:0;min-height:46px;max-height:120px;resize:vertical;padding:11px 12px;border:1px solid #d6e0ca;border-radius:12px;font:inherit;font-size:13px}
+.assistant-widget-form textarea:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.assistant-widget-send{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border:0;border-radius:12px;background:#4f7d32;color:#fff;cursor:pointer}
+.assistant-widget-send:disabled{opacity:.55;cursor:not-allowed}
+.assistant-widget-send svg{width:22px;height:22px}
+@media(max-width:600px){
+  .assistant-widget{right:14px;bottom:14px}
+  .assistant-launcher{min-height:54px;padding-right:15px;font-size:13px}
+  .assistant-launcher.is-compact{padding:7px}
+  .assistant-robot-icon{width:40px;height:40px}
+  .assistant-widget-panel{bottom:68px;height:min(540px,calc(100dvh - 96px));min-height:280px}
+}

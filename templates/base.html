@@ -80,6 +80,55 @@
     </main>
   </div>
   <div class="scrim" id="scrim"></div>
+  {% if g.current_user and request.endpoint != 'assistant_page' and request.endpoint != 'architecture_page' %}
+  <section class="assistant-widget" id="assistantWidget" aria-label="WattWise chat">
+    <button class="assistant-launcher" id="assistantLauncher" type="button" aria-label="Open WattWise chat" aria-controls="assistantWidgetPanel" aria-expanded="false">
+      <svg class="assistant-robot-icon" viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M24 7V4m-3 0h6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.5"/>
+        <circle cx="24" cy="7" r="2" fill="#ffd16a"/>
+        <rect x="8" y="12" width="32" height="27" rx="10" fill="currentColor"/>
+        <path d="M8 22H4v8h4m32-8h4v8h-4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+        <circle cx="18" cy="23" r="2" fill="#ffd16a"/>
+        <circle cx="30" cy="23" r="2" fill="#ffd16a"/>
+        <path d="m25 27-4 5h4l-2 4 6-7h-4l2-2z" fill="#ffd16a"/>
+      </svg>
+      <span class="assistant-launcher-label">Chat with WattWise</span>
+    </button>
+    <section class="assistant-widget-panel" id="assistantWidgetPanel" aria-labelledby="assistantWidgetTitle" aria-hidden="true" hidden inert>
+      <header class="assistant-widget-header">
+        <span class="assistant-widget-avatar" aria-hidden="true">
+          <svg viewBox="0 0 48 48">
+            <path d="M24 7V4m-3 0h6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.5"/>
+            <circle cx="24" cy="7" r="2" fill="#ffd16a"/>
+            <rect x="8" y="12" width="32" height="27" rx="10" fill="currentColor"/>
+            <circle cx="18" cy="23" r="2" fill="#ffd16a"/>
+            <circle cx="30" cy="23" r="2" fill="#ffd16a"/>
+            <path d="m25 27-4 5h4l-2 4 6-7h-4l2-2z" fill="#ffd16a"/>
+          </svg>
+        </span>
+        <span class="assistant-widget-heading">
+          <strong id="assistantWidgetTitle">WattWise assistant</strong>
+          <small>YOUR ENERGY COMPANION</small>
+        </span>
+        <button class="assistant-widget-reset" id="assistantWidgetReset" type="button" aria-label="Start a new conversation" title="New conversation">↻</button>
+        <button class="assistant-widget-close" id="assistantWidgetClose" type="button" aria-label="Close chat">×</button>
+      </header>
+      {% if not assistant_enabled %}
+      <p class="assistant-widget-setup" role="status">The energy planner is not set up yet. Add a <code>GEMINI_API_KEY</code> to the server environment, then restart the app.</p>
+      {% endif %}
+      <div class="assistant-widget-log" id="assistantWidgetLog" role="log" aria-live="polite" aria-label="Conversation with the WattWise assistant">
+        <div class="assistant-widget-message model">Hi! I'm your WattWise energy planner. Ask me about your appliances, electricity use, or ways to save.</div>
+      </div>
+      <form class="assistant-widget-form" id="assistantWidgetForm" action="{{ url_for('api_assistant') }}" data-max-message="{{ assistant_max_message }}">
+        <label class="sr-only" for="assistantWidgetInput">Your question</label>
+        <textarea id="assistantWidgetInput" name="message" rows="2" maxlength="{{ assistant_max_message }}" placeholder="Ask WattWise…" {{ 'disabled' if not assistant_enabled else '' }} required></textarea>
+        <button class="assistant-widget-send" id="assistantWidgetSend" type="submit" aria-label="Send message" {{ 'disabled' if not assistant_enabled else '' }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12 20 4l-5 16-3-7-8-1Zm8 1 8-9" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg>
+        </button>
+      </form>
+    </section>
+  </section>
+  {% endif %}
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>

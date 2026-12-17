@@ -18,6 +18,103 @@ setMenuOpen(false);
 // Keep date fields convenient on mobile while respecting the browser's native picker.
 document.querySelectorAll('input[type="date"]').forEach(el=>{if(!el.value && el.name==='reading_date')el.max=new Date().toISOString().slice(0,10)});
 
+const assistantWidget=document.getElementById('assistantWidget');
+if(assistantWidget){
+  const launcher=document.getElementById('assistantLauncher');
+  const panel=document.getElementById('assistantWidgetPanel');
+  const close=document.getElementById('assistantWidgetClose');
+  const reset=document.getElementById('assistantWidgetReset');
+  const log=document.getElementById('assistantWidgetLog');
+  const form=document.getElementById('assistantWidgetForm');
+  const input=document.getElementById('assistantWidgetInput');
+  const send=document.getElementById('assistantWidgetSend');
+  const enabled=!input.disabled;
+  const apiUrl=form.action;
+  const maxMessage=Number(form.dataset.maxMessage);
+  const csrfToken=document.querySelector('meta[name="csrf-token"]').content;
+  let history=[];
+  let busy=false;
+  let lastScrollY=window.scrollY;
+
+  function setAssistantOpen(open){
+    panel.hidden=!open;
+    panel.inert=!open;
+    panel.setAttribute('aria-hidden',String(!open));
+    launcher.setAttribute('aria-expanded',String(open));
+    if(open){
+      if(enabled)input.focus();
+      else close.focus();
+    }else launcher.focus();
+  }
+  function appendAssistantMessage(role,text){
+    const message=document.createElement('div');
+    message.className=`assistant-widget-message ${role}`;
+    message.textContent=text;
+    log.append(message);
+    log.scrollTop=log.scrollHeight;
+    return message;
+  }
+  async function askAssistant(question){
+    question=question.trim();
+    if(busy||!enabled||!question)return;
+    busy=true;
+    send.disabled=true;
+    appendAssistantMessage('user',question);
+    input.value='';
+    const pending=appendAssistantMessage('pending','Thinking…');
+    try{
+      const response=await fetch(apiUrl,{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken},
+        body:JSON.stringify({message:question,history})
+      });
+      const result=await response.json().catch(()=>({}));
+      pending.remove();
+      if(!response.ok)throw new Error(result.error||'The energy planner could not answer. Please try again.');
+      appendAssistantMessage('model',result.reply);
+      history.push({role:'user',text:question},{role:'model',text:result.reply});
+      history=history.slice(-10);
+    }catch(error){
+      pending.remove();
+      appendAssistantMessage('error',error instanceof Error?error.message:'Something went wrong. Please try again.');
+    }finally{
+      busy=false;
+      send.disabled=false;
+      if(!panel.hidden)input.focus();
+    }
+  }
+
+  launcher.addEventListener('click',()=>setAssistantOpen(panel.hidden));
+  close.addEventListener('click',()=>setAssistantOpen(false));
+  window.addEventListener('scroll',()=>{
+    const scrollY=window.scrollY;
+    const scrollDelta=scrollY-lastScrollY;
+    if(scrollY<=0||scrollDelta<0)launcher.classList.remove('is-compact');
+    else if(scrollDelta>0)launcher.classList.add('is-compact');
+    lastScrollY=scrollY;
+  },{passive:true});
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!panel.hidden)setAssistantOpen(false);
+  });
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(input.value.length>maxMessage){
+      appendAssistantMessage('error',`Questions must be ${maxMessage} characters or fewer.`);
+      return;
+    }
+    askAssistant(input.value);
+  });
+  input.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();form.requestSubmit()}
+  });
+  reset.addEventListener('click',()=>{
+    history=[];
+    log.replaceChildren();
+    appendAssistantMessage('model',"Hi! I'm your WattWise energy planner. Ask me about your appliances, electricity use, or ways to save.");
+    if(enabled)input.focus();
+  });
+}
+
 const tableCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 document.querySelectorAll('.table-wrap table').forEach(table=>{
   const body=table.tBodies[0];

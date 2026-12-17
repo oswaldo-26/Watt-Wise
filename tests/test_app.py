@@ -376,6 +376,11 @@ def test_weather_page_shows_cooling_estimates_and_forecast_ui(client):
 def test_header_navigation_shows_page_links_and_active_page(client):
     response = client.get('/rates')
     assert response.status_code == 200
+    assert b'id="assistantLauncher"' in response.data
+    assert b'aria-label="Open WattWise chat"' in response.data
+    assert b'Chat with WattWise' in response.data
+    assert b'assistant-launcher-dot' not in response.data
+    assert b'id="assistantWidgetPanel"' in response.data
     assert b'aria-label="Page navigation"' in response.data
     assert b'<div class="sidebar-username">test-user</div>' in response.data
     assert b'class="sidebar-signout" type="submit">Sign out</button>' in response.data
@@ -384,6 +389,15 @@ def test_header_navigation_shows_page_links_and_active_page(client):
         assert path in response.data
     assert b'href="/architecture"' not in response.data
     assert b'aria-current="page">Electricity rates</a>' in response.data
+
+
+def test_assistant_widget_explains_missing_gemini_setup(client, monkeypatch):
+    monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+    response = client.get('/rates')
+    assert response.status_code == 200
+    assert b'The energy planner is not set up yet.' in response.data
+    assert b'id="assistantWidgetInput"' in response.data
+    assert b'id="assistantWidgetInput" name="message" rows="2" maxlength="1000" placeholder="Ask WattWise\xe2\x80\xa6" disabled' in response.data
 
 
 def test_system_architecture_page_describes_application_layers(client):
