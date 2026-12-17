@@ -20,6 +20,8 @@
     <div class="stat-top"><span>APPLIANCE ESTIMATE</span><span class="stat-icon mint">ϟ</span></div>
     <div class="stat-value">{{ '%.2f'|format(estimated_kwh) }} <small>kWh</small></div>
     <div class="stat-foot">30-day estimated consumption</div>
+    {% set estimated_daily_kwh = estimated_kwh / DAYS_PER_MONTH %}
+    <div class="stat-foot usage-period-split"><span>Daily ≈ {{ '{:,.2f}'.format(estimated_daily_kwh) }} kWh</span><span>Annual ≈ {{ '{:,.2f}'.format(estimated_daily_kwh * DAYS_PER_YEAR) }} kWh</span></div>
   </article>
   <article class="stat-card">
     <div class="stat-top"><span>METER INTERVALS</span><span class="stat-icon blue">◷</span></div>
@@ -73,10 +75,10 @@
     </div>
     {% endfor %}
   </div>
-  <p class="chart-caption">Estimates use a 30-day month and are not meter-recorded consumption.</p>
+  <p class="chart-caption">Estimates use a 30-day month and a 365-day year, and are not meter-recorded consumption.</p>
   <div class="table-wrap appliance-breakdown-table">
     <table>
-      <thead><tr><th>APPLIANCE</th><th>CATEGORY</th><th>POWER</th><th>DAILY USE</th><th>MONTHLY kWh</th></tr></thead>
+      <thead><tr><th>APPLIANCE</th><th>CATEGORY</th><th>POWER</th><th>DAILY USE</th><th>DAILY kWh</th><th>MONTHLY kWh</th><th>ANNUAL kWh</th></tr></thead>
       <tbody>
         {% for a in appliance_usage %}
         <tr>
@@ -84,10 +86,22 @@
           <td>{{ a.category }}</td>
           <td>{{ '%.1f'|format(a.wattage) }} W</td>
           <td>{{ '%.2f'|format(a.hours_per_day) }} hrs</td>
+          <td class="number">{{ '%.2f'|format(a.daily_kwh) }}</td>
           <td class="number">{{ '%.2f'|format(a.monthly_kwh) }}</td>
+          <td class="number">{{ '{:,.2f}'.format(a.annual_kwh) }}</td>
         </tr>
         {% endfor %}
       </tbody>
+      {# Totals use the same household estimate as the Appliance estimate card, so the numbers always match. #}
+      {% set total_daily_kwh = estimated_kwh / DAYS_PER_MONTH %}
+      <tfoot>
+        <tr>
+          <td colspan="4"><b>Total</b></td>
+          <td class="number"><b>{{ '{:,.2f}'.format(total_daily_kwh) }}</b></td>
+          <td class="number"><b>{{ '{:,.2f}'.format(estimated_kwh) }}</b></td>
+          <td class="number"><b>{{ '{:,.2f}'.format(total_daily_kwh * DAYS_PER_YEAR) }}</b></td>
+        </tr>
+      </tfoot>
     </table>
   </div>
   {% else %}

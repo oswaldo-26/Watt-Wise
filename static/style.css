@@ -839,6 +839,13 @@ body.navigation-open{overflow:hidden}
 }
 .usage-preview span{color:#607452;font-size:12px;font-weight:600}
 .usage-preview strong{color:#3f6729;font:800 16px Manrope,sans-serif}
+.usage-preview{flex-wrap:wrap}
+.usage-periods-preview{flex-basis:100%;text-align:right;color:#607452;font-size:12px;font-weight:600;margin-top:-6px}
+.usage-periods-preview:empty{display:none}
+.appliance-estimate-periods{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--muted)}
+.appliance-estimate-periods b{color:var(--ink);font-weight:800}
+.usage-period-split{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px}
+.usage-period-split span{white-space:nowrap}
 @media(max-width:1000px){
   .appliance-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

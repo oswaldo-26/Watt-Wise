@@ -94,9 +94,14 @@
         <div><dt>Daily use</dt><dd>{{ '%.2f'|format(a.hours_per_day) }} hrs</dd></div>
         <div><dt>Quantity</dt><dd>{{ a.quantity }} unit{{ '' if a.quantity==1 else 's' }}</dd></div>
       </dl>
+      {% set daily_kwh = a.wattage*a.hours_per_day*a.quantity/1000 %}
       <div class="appliance-estimate">
         <span>Estimated monthly use</span>
-        <strong>{{ '%.2f'|format(a.wattage*a.hours_per_day*a.quantity*30/1000) }} kWh</strong>
+        <strong>{{ '%.2f'|format(daily_kwh*DAYS_PER_MONTH) }} kWh</strong>
+      </div>
+      <div class="appliance-estimate-periods">
+        <span>Daily <b>{{ '%.2f'|format(daily_kwh) }} kWh</b></span>
+        <span>Annual <b>{{ '{:,.2f}'.format(daily_kwh*DAYS_PER_YEAR) }} kWh</b></span>
       </div>
     </article>
     {% endfor %}
@@ -169,6 +174,7 @@
     <div class="full usage-preview" aria-live="polite">
       <span>Estimated monthly use</span>
       <strong id="monthlyUsagePreview">Enter valid values to preview</strong>
+      <small class="usage-periods-preview" id="usagePeriodsPreview"></small>
     </div>
     <div class="full modal-actions">
       <button class="btn btn-secondary" type="button" id="cancelApplianceModal">Cancel</button>
@@ -185,6 +191,7 @@
   const cancelApplianceModal=document.getElementById('cancelApplianceModal');
   const applianceForm=document.querySelector('.modal-form');
   const monthlyUsagePreview=document.getElementById('monthlyUsagePreview');
+  const usagePeriodsPreview=document.getElementById('usagePeriodsPreview');
   const applianceApiError=document.getElementById('applianceApiError');
   const csrfToken=document.querySelector('meta[name="csrf-token"]').content;
   const filterToggle=document.getElementById('toggleApplianceFilters');
@@ -288,9 +295,12 @@
     const quantity=Number(quantityInput.value);
     if(!wattageInput.value||!hoursInput.value||!quantityInput.value||wattage<=0||hours<0||hours>24||quantity<1||!Number.isInteger(quantity)){
       monthlyUsagePreview.textContent='Enter valid values to preview';
+      usagePeriodsPreview.textContent='';
       return;
     }
-    monthlyUsagePreview.textContent=`${(wattage*hours*quantity*30/1000).toFixed(2)} kWh / month`;
+    const dailyKwh=wattage*hours*quantity/1000;
+    monthlyUsagePreview.textContent=`${(dailyKwh*{{ DAYS_PER_MONTH }}).toFixed(2)} kWh / month`;
+    usagePeriodsPreview.textContent=`${dailyKwh.toFixed(2)} kWh / day · ${(dailyKwh*{{ DAYS_PER_YEAR }}).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} kWh / year`;
   }
   applianceForm?.addEventListener('input',updateMonthlyUsagePreview);
   applianceForm?.addEventListener('change',updateMonthlyUsagePreview);
