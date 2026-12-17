@@ -20,6 +20,9 @@ app.config.update(
 
 DEMO_USERNAME = 'demo'
 DEMO_PASSWORD = 'demo123456789'
+# Estimates use a 30-day month (as before) and a 365-day year.
+DAYS_PER_MONTH = 30
+DAYS_PER_YEAR = 365
 
 
 def ensure_demo_account(db):
@@ -537,6 +540,14 @@ def dashboard_data(db, user_id):
     return appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions
 
 
+def daily_appliance_kwh(appliance):
+    """kWh per day: watts x hours per day x quantity / 1,000."""
+    return (
+        float(appliance['wattage']) * float(appliance['hours_per_day'])
+        * int(appliance['quantity']) / 1000
+    )
+
+
 def appliance_usage_data(appliances):
     usage = [
         {
@@ -545,10 +556,9 @@ def appliance_usage_data(appliances):
             'wattage': appliance['wattage'],
             'hours_per_day': appliance['hours_per_day'],
             'quantity': appliance['quantity'],
-            'monthly_kwh': round(
-                float(appliance['wattage']) * float(appliance['hours_per_day'])
-                * int(appliance['quantity']) * 30 / 1000, 2
-            ),
+            'daily_kwh': round(daily_appliance_kwh(appliance), 2),
+            'monthly_kwh': round(daily_appliance_kwh(appliance) * DAYS_PER_MONTH, 2),
+            'annual_kwh': round(daily_appliance_kwh(appliance) * DAYS_PER_YEAR, 2),
         }
         for appliance in appliances
     ]
@@ -1237,6 +1247,8 @@ def inject_globals():
         'today': date.today().isoformat(),
         'current_year': date.today().year,
         'csrf_token': csrf_token,
+        'DAYS_PER_MONTH': DAYS_PER_MONTH,
+        'DAYS_PER_YEAR': DAYS_PER_YEAR,
     }
 
 

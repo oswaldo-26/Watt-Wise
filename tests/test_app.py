@@ -431,6 +431,31 @@ def test_appliance_card_edit_button_updates_through_put_api(client):
     assert b'13.50 kWh' in page.data
 
 
+def test_daily_and_annual_usage_are_shown_with_monthly_estimates(client):
+    # 75 W x 8 h x 2 units = 1.20 kWh/day -> 36.00 kWh/month (30 days) -> 438.00 kWh/year (365 days)
+    client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'2','category':'Cooling'})
+    with wattwise.db_conn() as db:
+        appliances, *_ = wattwise.dashboard_data(db, owner_id(db))
+        usage = wattwise.appliance_usage_data(appliances)[0]
+    assert (usage['daily_kwh'], usage['monthly_kwh'], usage['annual_kwh']) == (1.2, 36.0, 438.0)
+
+    appliances_page = client.get('/appliances')
+    assert b'Daily <b>1.20 kWh</b>' in appliances_page.data
+    assert b'36.00 kWh' in appliances_page.data
+    assert b'Annual <b>438.00 kWh</b>' in appliances_page.data
+    assert b'kWh / year' in appliances_page.data
+
+    reports = client.get('/reports')
+    assert b'<th>DAILY kWh</th>' in reports.data
+    assert b'<th>ANNUAL kWh</th>' in reports.data
+    assert b'<td class="number">438.00</td>' in reports.data
+    assert 'Annual ≈ 438.00 kWh'.encode() in reports.data
+
+    dashboard = client.get('/')
+    assert 'Daily ≈ 1.20 kWh'.encode() in dashboard.data
+    assert 'Annual ≈ 438.00 kWh'.encode() in dashboard.data
+
+
 def test_appliance_delete_respects_cancelled_confirmation(client):
     client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'1','category':'Cooling'})
     page = client.get('/appliances')
