@@ -1037,6 +1037,50 @@ body.navigation-open{overflow:hidden}
 .assistant-note{margin:0;font-size:12px;color:#758397}
 @media(max-width:600px){.assistant-message{max-width:94%}.assistant-form{flex-direction:column;align-items:stretch}}
 
+/* Savings goal and action plan */
+.planner-goal-panel{margin-bottom:20px}
+.planner-goal-icon{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#fff1b9;color:#4f7d32;font:800 21px Manrope}
+.planner-goal-intro{margin:-8px 0 2px;color:var(--muted);font-size:13px}
+.planner-plan-form{display:grid;gap:20px}
+.planner-goal-control{display:grid;gap:7px;max-width:360px}
+.planner-goal-control>label{font-weight:700;color:var(--ink)}
+.planner-goal-control>small,.planner-goal-progress>small{color:var(--muted);font-size:11px}
+.planner-goal-input{display:flex;align-items:center;gap:9px;padding:0 12px;border:1px solid #d6e0ca;border-radius:9px;background:#fff}
+.planner-goal-input>span{color:var(--muted);font-weight:600}
+.planner-goal-input input{width:100%;height:44px;border:0;outline:0;background:transparent;color:var(--ink);font:700 16px Manrope}
+.planner-goal-input:focus-within{border-color:var(--green);box-shadow:var(--focus-ring)}
+.planner-goal-progress{display:grid;gap:8px;padding:15px;border:1px solid #e8ebdd;border-radius:12px;background:#fbfcf8}
+.planner-progress-heading{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.planner-progress-heading strong:last-child{color:var(--green)}
+.planner-progress-track{height:11px;overflow:hidden;border-radius:999px;background:#e8eddf}
+.planner-progress-track span{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#4f7d32,#89ad4e);transition:width .25s ease}
+.planner-progress-status{margin:0;color:var(--muted);font-size:12px}
+.planner-action-heading h3{margin:0;font:700 15px Manrope}
+.planner-action-heading p{margin:3px 0 0;color:var(--muted);font-size:12px}
+.planner-action-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
+.planner-action{display:flex;align-items:flex-start;gap:11px;padding:15px;border:1px solid #e4e9dc;border-radius:12px;background:#fff;cursor:pointer;transition:border-color .18s,background .18s,box-shadow .18s}
+.planner-action:hover,.planner-action.is-selected{border-color:#9bb77e;background:#fbfdf7}
+.planner-action.is-selected{box-shadow:0 0 0 2px rgba(79,125,50,.08)}
+.planner-action input{flex:0 0 17px;width:17px;height:17px;margin:2px 0 0;accent-color:var(--green)}
+.planner-action-copy{display:grid;gap:7px;min-width:0;color:var(--ink);font-size:12px;line-height:1.5}
+.planner-action-title{display:flex;align-items:flex-start;justify-content:space-between;gap:9px}
+.planner-action-title strong{overflow-wrap:anywhere;font:700 14px Manrope}
+.planner-action-title b{flex:0 0 auto;color:var(--green);font:800 14px Manrope}
+.planner-action-title b small{font:500 10px 'DM Sans';color:var(--muted)}
+.planner-action-copy>small{color:var(--muted);font-size:10px}
+.planner-empty-actions{padding:18px;border:1px dashed #dbe3cf;border-radius:10px}
+.planner-empty-actions strong{font:700 13px Manrope}
+.planner-empty-actions p{margin:5px 0 8px;color:var(--muted);font-size:12px}
+.planner-plan-submit{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.planner-plan-submit>span{color:var(--muted);font-size:11px}
+.suggestion-plan-link{display:inline-block;margin-top:8px;color:var(--green);font-size:11px;font-weight:700;text-decoration:none}
+.suggestion-plan-link:hover{text-decoration:underline}
+@media(max-width:600px){
+  .planner-goal-intro{font-size:12px}
+  .planner-progress-heading{font-size:12px}
+  .planner-plan-submit{align-items:flex-start;flex-direction:column}
+}
+
 /* Floating WattWise assistant */
 .assistant-widget{position:fixed;right:24px;bottom:22px;z-index:40}
 .assistant-launcher{display:flex;align-items:center;gap:10px;min-height:58px;padding:8px 18px 8px 9px;border:0;border-radius:999px;background:#4f7d32;color:#fff;box-shadow:0 10px 28px rgba(47,59,36,.26);font:700 14px Manrope,sans-serif;cursor:pointer;transition:transform .2s,box-shadow .2s,padding .4s ease,gap .4s ease}

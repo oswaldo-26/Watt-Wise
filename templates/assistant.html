@@ -4,16 +4,88 @@
 {% block content %}
 <div class="welcome-row">
   <div>
-    <h1>Plan your energy use with AI.</h1>
-    <p>Ask about your household's electricity. The planner reads your appliances, meter readings and rate, then suggests a plan.</p>
+    <h1>Make a practical savings plan.</h1>
+    <p>Set a monthly target and choose actions based on your household appliances. Ask the AI planner for more ideas below.</p>
   </div>
 </div>
+
+<section class="panel planner-goal-panel">
+  <div class="panel-head">
+    <div>
+      <div class="eyebrow">YOUR SAVINGS PLAN</div>
+      <h2>Work toward a monthly target</h2>
+    </div>
+    <span class="planner-goal-icon" aria-hidden="true">₱</span>
+  </div>
+  <p class="planner-goal-intro">Choose actions to see how their estimated monthly savings add up to your goal. Estimates assume a 30-day month and are not guaranteed reductions.</p>
+  <form class="planner-plan-form" id="plannerPlanForm" method="post" action="{{ url_for('save_planner_goal') }}">
+    {% include '_csrf_field.html' %}
+    <div class="planner-goal-control">
+      <label for="plannerGoal">Monthly savings goal</label>
+      <div class="planner-goal-input">
+        <span aria-hidden="true">₱</span>
+        <input id="plannerGoal" name="monthly_savings_goal" type="number" min="0.01" max="1000000" step="0.01" value="{{ '%.2f'|format(planner_goal) }}" required>
+        <span>/ month</span>
+      </div>
+      <small>Starting target is 10% of your estimated bill. You can change it anytime.</small>
+    </div>
+
+    <div class="planner-goal-progress">
+      <div class="planner-progress-heading">
+        <strong>Selected actions' estimated savings</strong>
+        <strong id="plannerPlannedSavings">₱{{ '%.2f'|format(planned_savings) }}</strong>
+      </div>
+      <div class="planner-progress-track" id="plannerProgress" role="progressbar" aria-label="Estimated savings goal coverage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ goal_coverage if goal_coverage < 100 else 100 }}" aria-valuetext="{{ goal_coverage }}% of goal">
+        <span id="plannerProgressFill" style="width:{{ goal_coverage if goal_coverage < 100 else 100 }}%"></span>
+      </div>
+      <p class="planner-progress-status" id="plannerProgressStatus">
+        {% if goal_coverage >= 100 %}Selected actions cover {{ goal_coverage }}% of your goal.{% else %}Selected actions cover {{ goal_coverage }}% of your goal so far.{% endif %}
+      </p>
+      <small id="plannerGoalLabel">Goal: ₱{{ '%.2f'|format(planner_goal) }} per month</small>
+    </div>
+
+    <div class="planner-action-heading">
+      <div>
+        <h3>Suggested actions</h3>
+        <p>Based on the same appliance estimates shown on Overview.</p>
+      </div>
+    </div>
+    {% if planner_actions %}
+    <div class="planner-action-grid">
+      {% for action in planner_actions %}
+      <label class="planner-action {{ 'is-selected' if action.selected else '' }}">
+        <input type="checkbox" name="selected_appliance_ids" value="{{ action.appliance_id }}" data-monthly-savings="{{ '%.2f'|format(action.saving) }}" {{ 'checked' if action.selected else '' }}>
+        <span class="planner-action-copy">
+          <span class="planner-action-title">
+            <strong>{{ action.name }}</strong>
+            <b>₱{{ '%.2f'|format(action.saving) }}<small>/mo</small></b>
+          </span>
+          <span>{{ action.detail }}</span>
+          <small>Up to {{ '%g'|format(action.reduction_hours) }} {{ 'hour' if action.reduction_hours == 1 else 'hours' }} less per day · {{ '%.2f'|format(action.daily_saving_kwh) }} kWh/day estimated reduction</small>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="planner-empty-actions">
+      <strong>No savings actions yet</strong>
+      <p>Add appliances with daily usage to get personalized actions here.</p>
+      <a class="text-link" href="{{ url_for('appliances_page') }}">Add appliances →</a>
+    </div>
+    {% endif %}
+
+    <div class="planner-plan-submit">
+      <button class="btn btn-primary" type="submit">Save my plan</button>
+      <span>Your goal and selected actions are saved to your account.</span>
+    </div>
+  </form>
+</section>
 
 <section class="panel assistant-panel">
   <div class="panel-head">
     <div>
       <div class="eyebrow">AI ENERGY PLANNER · GEMINI</div>
-      <h2>Ask the planner</h2>
+      <h2>Ask WattWise for more ideas</h2>
     </div>
     <button class="btn btn-secondary" type="button" id="assistantReset">New conversation</button>
   </div>
@@ -57,6 +129,37 @@
     const csrfToken=document.querySelector('meta[name="csrf-token"]').content;
     let history=[];
     let busy=false;
+
+    const planForm=document.getElementById('plannerPlanForm');
+    if(planForm){
+      const goalInput=document.getElementById('plannerGoal');
+      const actionInputs=Array.from(planForm.querySelectorAll('input[name="selected_appliance_ids"]'));
+      const plannedSavings=document.getElementById('plannerPlannedSavings');
+      const goalLabel=document.getElementById('plannerGoalLabel');
+      const progress=document.getElementById('plannerProgress');
+      const progressFill=document.getElementById('plannerProgressFill');
+      const progressStatus=document.getElementById('plannerProgressStatus');
+      function updatePlanPreview(){
+        const goal=Math.max(0,Number(goalInput.value)||0);
+        const planned=actionInputs.reduce((total,action)=>total+(action.checked?Number(action.dataset.monthlySavings):0),0);
+        const coverage=goal>0?Math.round(planned/goal*100):0;
+        const displayedCoverage=Math.min(coverage,100);
+        plannedSavings.textContent=`₱${planned.toFixed(2)}`;
+        goalLabel.textContent=`Goal: ₱${goal.toFixed(2)} per month`;
+        progressFill.style.width=`${displayedCoverage}%`;
+        progress.setAttribute('aria-valuenow',String(displayedCoverage));
+        progress.setAttribute('aria-valuetext',`${coverage}% of goal, ₱${planned.toFixed(2)} planned savings`);
+        if(goal<=0)progressStatus.textContent='Enter a monthly target greater than ₱0.';
+        else if(coverage>=100)progressStatus.textContent=`Selected actions cover ${coverage}% of your goal.`;
+        else progressStatus.textContent=`Selected actions cover ${coverage}% of your goal so far.`;
+      }
+      goalInput.addEventListener('input',updatePlanPreview);
+      actionInputs.forEach(action=>action.addEventListener('change',()=>{
+        action.closest('.planner-action').classList.toggle('is-selected',action.checked);
+        updatePlanPreview();
+      }));
+      updatePlanPreview();
+    }
 
     // Add **bold** text without using innerHTML, so replies can never inject markup.
     function appendInline(parent,text){

@@ -58,6 +58,7 @@ pytest -q
 - Searchable and sortable data tables
 - Live monthly-use preview when adding an appliance
 - Rule-based energy-saving suggestions based on the highest estimated daily users
+- Personal monthly savings goals with selectable appliance actions linked from Overview suggestions
 - Dedicated Weather & usage outlook page with an optional 7-day Open-Meteo forecast
 - Schedule-based daily energy and cost estimates for registered Cooling-category appliances, highlighted alongside warm forecast days
 - Appliance CSV export
@@ -105,7 +106,7 @@ python -m flask --app app set-password <username>
 The CLI commands are optional account-management alternatives; Flask initializes the SQLite schema automatically. Usernames are 3–32 letters, numbers, dots, underscores, or hyphens. Passwords must be 12–128 characters; Werkzeug stores a salted password hash, not the password. Login uses a signed session cookie with `HttpOnly` and `SameSite=Lax`; state-changing form and API requests require a CSRF token. Configure a stable, unpredictable `SECRET_KEY` in the environment. For HTTPS deployments, set `WATTWISE_COOKIE_SECURE=1`. Keep the app behind HTTPS and do not expose the Flask development server directly to the internet.
 
 ## AI energy planner (Gemini)
-The **Energy planner** page is a chatbot that helps plan electricity use: saving plans, daily schedules, which appliance to cut first. It uses the Google Gemini API and answers from the signed-in account's appliances, meter intervals and rate.
+The **Energy planner** page includes an account-saved monthly savings goal and selectable appliance actions based on the same estimates shown in Overview. Its optional chatbot helps plan electricity use (saving plans, daily schedules, and which appliance to cut first) using the Google Gemini API and the signed-in account's appliances, meter intervals and rate.
 
 1. Create a free API key at [Google AI Studio](https://aistudio.google.com/apikey).
 2. Set it in the environment before starting the app (never commit it):

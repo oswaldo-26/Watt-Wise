@@ -38,6 +38,7 @@
         <strong>{{ s.name }}</strong>
         <p>{{ s.detail }}</p>
         <small>Potential monthly savings: <b>₱{{ '%.2f'|format(s.saving) }}</b></small>
+        <a class="suggestion-plan-link" href="{{ url_for('assistant_page', action=s.appliance_id) }}">Plan this action →</a>
       </div>
     </div>
     {% endfor %}

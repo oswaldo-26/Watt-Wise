@@ -897,6 +897,68 @@ def test_assistant_page_is_linked_and_explains_missing_key(client, monkeypatch):
     assert client.post('/api/assistant', json={'message': 'Hi'}).status_code == 503
 
 
+def test_overview_savings_actions_link_to_preselected_planner_actions(client):
+    with wattwise.db_conn() as db:
+        insert_appliances(db, [
+            ('Air conditioner', 900, 6, 1, 'Cooling'),
+            ('Electric fan', 75, 4, 1, 'Cooling'),
+        ])
+        aircon_id = db.execute(
+            'SELECT id FROM appliances WHERE user_id=? AND name=?',
+            (owner_id(db), 'Air conditioner')
+        ).fetchone()['id']
+
+    overview = client.get('/').get_data(as_text=True)
+    assert f'href="/assistant?action={aircon_id}"' in overview
+    assert 'Plan this action' in overview
+
+    planner = client.get(f'/assistant?action={aircon_id}').get_data(as_text=True)
+    assert re.search(
+        rf'<input type="checkbox" name="selected_appliance_ids" value="{aircon_id}"[^>]*checked',
+        planner
+    )
+
+
+def test_planner_goal_and_selected_actions_are_saved_per_account(client):
+    with wattwise.db_conn() as db:
+        insert_appliances(db, [('Electric fan', 100, 4, 1, 'Cooling')])
+        appliance_id = db.execute(
+            'SELECT id FROM appliances WHERE user_id=? AND name=?',
+            (owner_id(db), 'Electric fan')
+        ).fetchone()['id']
+    response = client.post('/assistant/plan', data={
+        'monthly_savings_goal': '50',
+        'selected_appliance_ids': str(appliance_id),
+    })
+    assert response.status_code == 302
+    planner = client.get('/assistant').get_data(as_text=True)
+    assert 'name="monthly_savings_goal" type="number" min="0.01" max="1000000" step="0.01" value="50.00"' in planner
+    assert re.search(
+        rf'<input type="checkbox" name="selected_appliance_ids" value="{appliance_id}"[^>]*checked',
+        planner
+    )
+    assert '₱39.80' in planner
+
+    with wattwise.db_conn() as db:
+        other_id = wattwise.create_account(
+            db, 'planner-other', generate_password_hash('other-password-123')
+        )
+    with client.session_transaction() as session:
+        session['user_id'] = other_id
+    other_planner = client.get('/assistant').get_data(as_text=True)
+    assert 'value="1.00"' in other_planner
+    assert 'name="selected_appliance_ids" value="' not in other_planner
+
+
+def test_savings_suggestion_caps_reduction_at_daily_usage(client):
+    with wattwise.db_conn() as db:
+        insert_appliances(db, [('Washing machine', 500, 0.22, 1, 'Laundry')])
+        suggestions = wattwise.dashboard_data(db, owner_id(db))[-1]
+    assert suggestions[0]['reduction_hours'] == 0.22
+    assert suggestions[0]['daily_saving_kwh'] == pytest.approx(0.11)
+    assert suggestions[0]['saving'] == pytest.approx(43.78)
+
+
 def test_assistant_answers_with_the_accounts_household_data(client, fake_gemini):
     client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'2','category':'Cooling'})
     response = client.post('/api/assistant', json={

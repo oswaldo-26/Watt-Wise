@@ -192,6 +192,14 @@ def init_db():
                 UNIQUE(user_id, effective_date)
             )
         ''', ('id', 'user_id', 'effective_date', 'rate_per_kwh'))
+        db.execute('''
+            CREATE TABLE IF NOT EXISTS planner_settings (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                monthly_savings_goal REAL NOT NULL CHECK(monthly_savings_goal > 0),
+                selected_appliance_ids TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
 
         first_user = db.execute('SELECT id FROM users ORDER BY id LIMIT 1').fetchone()
         if first_user:
@@ -538,7 +546,17 @@ def dashboard_data(db, user_id):
     for a in top:
         daily = float(a['wattage']) * float(a['hours_per_day']) * int(a['quantity']) / 1000
         if daily > 0:
-            suggestions.append({'name': a['name'], 'detail': f"Uses about {daily:.2f} kWh per day. Try reducing usage by 1 hour when practical.", 'saving': round(float(a['wattage']) * int(a['quantity']) / 1000 * 30 * rate, 2)})
+            reduction_hours = min(1.0, float(a['hours_per_day']))
+            daily_saving_kwh = float(a['wattage']) * int(a['quantity']) * reduction_hours / 1000
+            hours_label = 'hour' if reduction_hours == 1 else 'hours'
+            suggestions.append({
+                'appliance_id': int(a['id']),
+                'name': a['name'],
+                'detail': f"Uses about {daily:.2f} kWh per day. Try reducing usage by up to {reduction_hours:g} {hours_label} daily when practical.",
+                'saving': round(daily_saving_kwh * DAYS_PER_MONTH * rate, 2),
+                'daily_saving_kwh': round(daily_saving_kwh, 2),
+                'reduction_hours': reduction_hours,
+            })
     return appliances, periods, estimated_kwh, latest_period, monthly_kwh, rate, monthly_cost, total_watts, suggestions
 
 
@@ -811,7 +829,75 @@ def assistant_rate_limited(user_id):
 @app.get('/assistant')
 def assistant_page():
     api_key, _ = gemini_settings()
-    return render_template('assistant.html', assistant_enabled=bool(api_key), max_message=ASSISTANT_MAX_MESSAGE)
+    user_id = g.current_user['id']
+    with db_conn() as db:
+        *_, monthly_cost, _, suggestions = dashboard_data(db, user_id)
+        settings = db.execute(
+            'SELECT monthly_savings_goal,selected_appliance_ids FROM planner_settings WHERE user_id=?',
+            (user_id,)
+        ).fetchone()
+    if settings:
+        planner_goal = float(settings['monthly_savings_goal'])
+        selected_ids = set(json.loads(settings['selected_appliance_ids']))
+    else:
+        planner_goal = round(max(monthly_cost * 0.1, 1.0), 2)
+        selected_ids = set()
+    requested_action = request.args.get('action', type=int)
+    suggestion_ids = {suggestion['appliance_id'] for suggestion in suggestions}
+    if requested_action in suggestion_ids:
+        selected_ids.add(requested_action)
+    planner_actions = [
+        {**suggestion, 'selected': suggestion['appliance_id'] in selected_ids}
+        for suggestion in suggestions
+    ]
+    planned_savings = sum(
+        action['saving'] for action in planner_actions if action['selected']
+    )
+    goal_coverage = round(planned_savings / planner_goal * 100) if planner_goal else 0
+    return render_template(
+        'assistant.html',
+        assistant_enabled=bool(api_key),
+        max_message=ASSISTANT_MAX_MESSAGE,
+        planner_actions=planner_actions,
+        planner_goal=planner_goal,
+        planned_savings=planned_savings,
+        goal_coverage=goal_coverage,
+    )
+
+
+@app.post('/assistant/plan')
+def save_planner_goal():
+    user_id = g.current_user['id']
+    try:
+        monthly_goal = float(request.form.get('monthly_savings_goal', '').strip())
+    except ValueError:
+        flash('Enter a valid monthly savings goal.', 'error')
+        return redirect(url_for('assistant_page'))
+    if not math.isfinite(monthly_goal) or monthly_goal <= 0 or monthly_goal > 1000000:
+        flash('Your monthly savings goal must be greater than ₱0 and no more than ₱1,000,000.', 'error')
+        return redirect(url_for('assistant_page'))
+    try:
+        selected_ids = {int(value) for value in request.form.getlist('selected_appliance_ids')}
+    except ValueError:
+        flash('One or more selected planner actions are invalid.', 'error')
+        return redirect(url_for('assistant_page'))
+
+    with db_conn() as db:
+        *_, suggestions = dashboard_data(db, user_id)
+        available_ids = {suggestion['appliance_id'] for suggestion in suggestions}
+        if not selected_ids.issubset(available_ids):
+            flash('One or more selected planner actions are no longer available. Please review your plan.', 'error')
+            return redirect(url_for('assistant_page'))
+        db.execute(
+            'INSERT INTO planner_settings(user_id,monthly_savings_goal,selected_appliance_ids) '
+            'VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET '
+            'monthly_savings_goal=excluded.monthly_savings_goal, '
+            'selected_appliance_ids=excluded.selected_appliance_ids, '
+            'updated_at=CURRENT_TIMESTAMP',
+            (user_id, monthly_goal, json.dumps(sorted(selected_ids)))
+        )
+    flash('Your savings plan has been saved.', 'success')
+    return redirect(url_for('assistant_page'))
 
 
 @app.post('/api/assistant')
