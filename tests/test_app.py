@@ -410,6 +410,37 @@ def test_appliances_page_has_card_layout_and_add_modal(client):
     assert b'id="openApplianceModal"' in response.data
 
 
+def test_appliance_card_edit_button_updates_through_put_api(client):
+    client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'1','category':'Electronics'})
+    with wattwise.db_conn() as db:
+        item_id = db.execute('SELECT id FROM appliances').fetchone()['id']
+    page = client.get('/appliances')
+    assert b'aria-label="Edit Electric fan"' in page.data
+    assert f'data-api-url="/api/appliances/{item_id}"'.encode() in page.data
+    assert b'data-hours="8.0"' in page.data
+    assert b'data-category="Electronics"' in page.data
+    assert b"method:isEditing?'PUT':'POST'" in page.data
+
+    # The edit form sends the same JSON shape that the page builds from its fields.
+    updated = client.put(f'/api/appliances/{item_id}', json={
+        'name': 'Electric fan', 'wattage': 75, 'hours_per_day': 6, 'quantity': 1, 'category': 'Electronics',
+    })
+    assert updated.status_code == 200
+    page = client.get('/appliances')
+    assert b'6.00 hrs' in page.data
+    assert b'13.50 kWh' in page.data
+
+
+def test_appliance_delete_respects_cancelled_confirmation(client):
+    client.post('/appliances', data={'name':'Electric fan','wattage':'75','hours_per_day':'8','quantity':'1','category':'Cooling'})
+    page = client.get('/appliances')
+    # The inline confirm() and the API delete handler share one submit event;
+    # the handler must stop when Cancel already prevented the submit.
+    assert b"onsubmit=\"return confirm('Remove this appliance?')\"" in page.data
+    assert b'if(event.defaultPrevented)return;' in page.data
+    assert page.data.index(b'if(event.defaultPrevented)return;') < page.data.index(b"method:'DELETE'")
+
+
 def test_appliances_pagination_shows_six_per_page(client):
     with wattwise.db_conn() as db:
         insert_appliances(

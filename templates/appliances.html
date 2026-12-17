@@ -74,10 +74,16 @@
           {% elif a.category=='Entertainment' %}▣
           {% else %}ϟ{% endif %}
         </div>
-        <form method="post" action="{{ url_for('delete_appliance',item_id=a.id) }}" data-api-delete="{{ url_for('api_appliance_item',item_id=a.id) }}" onsubmit="return confirm('Remove this appliance?')">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="icon-btn danger" title="Remove {{ a.name }}" aria-label="Remove {{ a.name }}">×</button>
-        </form>
+        <div class="appliance-card-actions">
+          <button class="icon-btn edit" type="button" title="Edit {{ a.name }}" aria-label="Edit {{ a.name }}"
+            data-edit-appliance data-api-url="{{ url_for('api_appliance_item',item_id=a.id) }}"
+            data-name="{{ a.name }}" data-wattage="{{ a.wattage }}" data-hours="{{ a.hours_per_day }}"
+            data-quantity="{{ a.quantity }}" data-category="{{ a.category }}">✎</button>
+          <form method="post" action="{{ url_for('delete_appliance',item_id=a.id) }}" data-api-delete="{{ url_for('api_appliance_item',item_id=a.id) }}" onsubmit="return confirm('Remove this appliance?')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="icon-btn danger" title="Remove {{ a.name }}" aria-label="Remove {{ a.name }}">×</button>
+          </form>
+        </div>
       </div>
       <div class="appliance-card-name">
         <h3>{{ a.name }}</h3>
@@ -146,10 +152,10 @@
 
 <dialog class="appliance-modal" id="applianceModal" aria-labelledby="applianceModalTitle">
   <form method="dialog" class="modal-close-form">
-    <button class="modal-close" aria-label="Close add appliance form">×</button>
+    <button class="modal-close" id="closeApplianceModal" aria-label="Close add appliance form">×</button>
   </form>
   <div class="modal-heading">
-    <div class="eyebrow">NEW APPLIANCE</div>
+    <div class="eyebrow" id="applianceModalEyebrow">NEW APPLIANCE</div>
     <h2 id="applianceModalTitle">Add an appliance</h2>
   </div>
   <form method="post" class="form-grid modal-form">
@@ -166,7 +172,7 @@
     </div>
     <div class="full modal-actions">
       <button class="btn btn-secondary" type="button" id="cancelApplianceModal">Cancel</button>
-      <button class="btn btn-primary" type="submit">＋ Add appliance</button>
+      <button class="btn btn-primary" type="submit" id="applianceSubmitButton">＋ Add appliance</button>
     </div>
   </form>
 </dialog>
@@ -232,18 +238,21 @@
     const submitButton=applianceForm.querySelector('[type="submit"]');
     submitButton.disabled=true;
     const payload=Object.fromEntries(new FormData(applianceForm).entries());
+    delete payload.csrf_token;
     payload.wattage=Number(payload.wattage);
     payload.hours_per_day=Number(payload.hours_per_day);
     payload.quantity=Number(payload.quantity);
+    const isEditing=Boolean(editingApplianceUrl);
     try{
-      const response=await fetch('{{ url_for("api_create_appliance") }}',{
-        method:'POST',
+      // New appliances are created with POST; existing ones are replaced with PUT.
+      const response=await fetch(isEditing?editingApplianceUrl:'{{ url_for("api_create_appliance") }}',{
+        method:isEditing?'PUT':'POST',
         headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-Token':csrfToken},
         body:JSON.stringify(payload)
       });
       const result=await response.json();
       if(!response.ok)throw new Error(result.error||'The appliance could not be saved.');
-      reloadWithApplianceNotice('Appliance added successfully.');
+      reloadWithApplianceNotice(isEditing?'Appliance updated successfully.':'Appliance added successfully.');
     }catch(error){
       showApplianceApiError(error instanceof Error?error.message:'Could not save the appliance. Please try again.');
     }finally{
@@ -252,6 +261,8 @@
   });
   document.querySelectorAll('form[data-api-delete]').forEach(form=>{
     form.addEventListener('submit',async event=>{
+      // The inline confirm() runs first; if the user pressed Cancel it already prevented the submit, so stop here.
+      if(event.defaultPrevented)return;
       event.preventDefault();
       const button=form.querySelector('button');
       button.disabled=true;
@@ -283,9 +294,51 @@
   }
   applianceForm?.addEventListener('input',updateMonthlyUsagePreview);
   applianceForm?.addEventListener('change',updateMonthlyUsagePreview);
-  function openModal(){applianceModal?.showModal();applianceModal?.querySelector('[name="name"]')?.focus()}
+  const applianceModalEyebrow=document.getElementById('applianceModalEyebrow');
+  const applianceModalTitle=document.getElementById('applianceModalTitle');
+  const applianceSubmitButton=document.getElementById('applianceSubmitButton');
+  const closeApplianceModal=document.getElementById('closeApplianceModal');
+  let editingApplianceUrl=null;
+  function setApplianceModalMode(isEditing){
+    applianceModalEyebrow.textContent=isEditing?'EDIT APPLIANCE':'NEW APPLIANCE';
+    applianceModalTitle.textContent=isEditing?'Edit appliance':'Add an appliance';
+    applianceSubmitButton.textContent=isEditing?'✓ Save changes':'＋ Add appliance';
+    closeApplianceModal.setAttribute('aria-label',isEditing?'Close edit appliance form':'Close add appliance form');
+    // Saved values (e.g. 1.2 hours) may not fit the Add form's step sizes, so allow any decimal while editing.
+    applianceForm.querySelector('[name="wattage"]').step=isEditing?'any':'0.1';
+    applianceForm.querySelector('[name="hours_per_day"]').step=isEditing?'any':'0.25';
+    applianceApiError.hidden=true;
+  }
+  function openModal(){
+    editingApplianceUrl=null;
+    applianceForm.reset();
+    setApplianceModalMode(false);
+    updateMonthlyUsagePreview();
+    applianceModal?.showModal();
+    applianceModal?.querySelector('[name="name"]')?.focus();
+  }
+  function openEditModal(button){
+    editingApplianceUrl=button.dataset.apiUrl;
+    setApplianceModalMode(true);
+    applianceForm.querySelector('[name="name"]').value=button.dataset.name;
+    applianceForm.querySelector('[name="wattage"]').value=button.dataset.wattage;
+    applianceForm.querySelector('[name="hours_per_day"]').value=button.dataset.hours;
+    applianceForm.querySelector('[name="quantity"]').value=button.dataset.quantity;
+    const categorySelect=applianceForm.querySelector('[name="category"]');
+    // Keep categories that are not in the default list (for example "Electronics") instead of silently changing them.
+    if(![...categorySelect.options].some(option=>option.value===button.dataset.category)){
+      categorySelect.append(new Option(button.dataset.category,button.dataset.category));
+    }
+    categorySelect.value=button.dataset.category;
+    updateMonthlyUsagePreview();
+    applianceModal?.showModal();
+    applianceModal?.querySelector('[name="name"]')?.focus();
+  }
   openApplianceModal?.addEventListener('click',openModal);
   openApplianceModalEmpty?.addEventListener('click',openModal);
+  document.querySelectorAll('[data-edit-appliance]').forEach(button=>{
+    button.addEventListener('click',()=>openEditModal(button));
+  });
   cancelApplianceModal?.addEventListener('click',()=>applianceModal.close());
   applianceModal?.addEventListener('click',event=>{
     if(event.target===applianceModal)applianceModal.close();

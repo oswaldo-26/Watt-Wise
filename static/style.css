@@ -81,6 +81,10 @@ footer{font-size:11px}
 .appliance-card-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .appliance-card{border:1px solid var(--line);border-radius:14px;padding:18px;background:#fff;box-shadow:var(--shadow);min-width:0}
 .appliance-card-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.appliance-card-actions{display:flex;align-items:center;gap:4px}
+.appliance-card-actions form{margin:0}
+.icon-btn.edit{font-size:17px}
+.icon-btn.edit:hover{background:#edf4df;color:#4f7d32}
 .appliance-card .appliance-symbol{width:44px;height:44px;font-size:22px;border-radius:12px}
 .appliance-card-name h3{font:800 17px Manrope;margin:0 0 5px;overflow-wrap:anywhere}
 .appliance-card-name span{display:inline-block;font-size:12px;font-weight:700;color:#4f7d32;background:#edf4df;border-radius:999px;padding:5px 9px}
